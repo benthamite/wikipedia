@@ -19,11 +19,11 @@
 ;; `wikipedia-adapter--' since its functions are called from nearly
 ;; every other module.
 ;;
-;; XML convention: MediaWiki API responses are parsed by `xml-parse-region'
-;; into trees of the form (TAG ATTRS . CHILDREN).  To navigate these
-;; trees, `(cadr NODE)' extracts the attribute alist and `(cddr NODE)'
-;; extracts the child list.  So `(cddr (assq 'KEY (cddr NODE)))' means
-;; "get the children of the KEY child element of NODE".
+;; JSON convention: As of mediawiki-el 3.0.0, MediaWiki API responses are
+;; parsed by `json-parse-string' into flat alists.  Use `(alist-get 'KEY
+;; alist)' to extract values.  Pages are returned as ((ID . page-alist) ...)
+;; and iterated with dolist; entries (revisions, watchlist items, etc.) are
+;; plain alists accessed directly with `alist-get'.
 
 ;;; Code:
 
@@ -54,45 +54,43 @@ SITE should be a site name configured in `mediawiki-site-alist'."
   "Make an API call with ACTION and PARAMS.
 ACTION is the MediaWiki API action (e.g., \"query\").
 PARAMS is an alist of additional parameters.
-Returns the parsed response.  Note that mediawiki.el uses XML format
-internally, so the response is an XML-derived structure, not JSON."
+Returns the parsed response.  mediawiki-el 3.0.0+ returns a JSON alist."
   (let ((site (wp--get-site)))
     (mediawiki-api-call site action params)))
 
 (defun wp--api-call-raw (site action params)
-  "Make an API call to SITE with ACTION and PARAMS.
-Unlike `mediawiki-api-call', this does not expect the response to contain
-an element named after the action.  This is needed for APIs like `thank'
-that return `result' instead of the action name.
-Returns non-nil on success, signals an error on failure."
+  "Make an API call to SITE with ACTION and PARAMS, discarding the response.
+For actions performed for their effect rather than their result, such
+as `edit' and `thank'.  Returns non-nil on success and signals an error
+on failure."
   (wp--api-post site action params)
   t)
 
 (defun wp--api-post (site action params)
-  "POST ACTION with PARAMS to SITE and return the parsed `api' element.
+  "POST ACTION with PARAMS to SITE and return the parsed JSON response.
 Signals an error when the response cannot be parsed or carries a
-MediaWiki `error' element."
+MediaWiki `error' object."
   (let* ((url (mediawiki-make-api-url site))
          (all-params (append params
-                             (list (cons "format" "xml")
+                             (list (cons "format" "json")
                                    (cons "action" action))))
          (raw (url-http-post url all-params))
-         (result (assoc 'api
-                        (with-temp-buffer
-                          (insert raw)
-                          (xml-parse-region (point-min) (point-max))))))
+         (result (json-parse-string raw
+                   :object-type 'alist
+                   :array-type 'list
+                   :null-object nil
+                   :false-object nil)))
     (unless result
       (error "Failed to parse API response"))
     (wp--check-api-error result)
     result))
 
-(defun wp--check-api-error (api)
-  "Signal an error if the parsed API element carries an `error' child."
-  (let ((error-elem (assq 'error (cddr api))))
-    (when error-elem
-      (error "API error (%s): %s"
-             (cdr (assq 'code (cadr error-elem)))
-             (cdr (assq 'info (cadr error-elem)))))))
+(defun wp--check-api-error (response)
+  "Signal an error if RESPONSE carries a MediaWiki `error' object."
+  (when-let* ((err (alist-get 'error response)))
+    (error "API error (%s): %s"
+           (alist-get 'code err)
+           (alist-get 'info err))))
 
 (defun wp--active-site ()
   "Return the active site name, or nil when no session is active."
@@ -134,12 +132,12 @@ the host of the site's URL instead, e.g. \"en.wikipedia.org\"."
   "Make an async API call with ACTION and PARAMS.
 CALLBACK is called with non-nil on success, nil on failure.  A
 response counts as a success only when the HTTP status is 2xx and the
-XML body carries no MediaWiki `error' element: the API reports
+JSON body carries no MediaWiki `error' object: the API reports
 failures such as `badtoken' with HTTP 200."
   (let* ((site (wp--get-site))
          (url (mediawiki-make-api-url site))
          (all-params (append params
-                             (list (cons "format" "xml")
+                             (list (cons "format" "json")
                                    (cons "action" action))))
          (url-request-method "POST")
          (url-request-extra-headers
@@ -162,7 +160,7 @@ failures such as `badtoken' with HTTP 200."
 ACTION names the API action for error messages.  Checks the raw HTTP
 status line for a 2xx response, since `url-retrieve' sometimes reports
 success in the status plist but not the status line depending on
-redirect handling, then parses the XML body for an API error."
+redirect handling, then parses the JSON body for an API error."
   (goto-char (point-min))
   (and (looking-at-p "HTTP/[0-9.]+ 2")
        (condition-case err
@@ -174,13 +172,24 @@ redirect handling, then parses the XML body for an API error."
           nil))))
 
 (defun wp--parse-response-body ()
-  "Parse the XML body after the HTTP headers in the current buffer.
-Returns the `api' element, signaling an error when there is none."
+  "Parse the JSON body after the HTTP headers in the current buffer.
+Returns the response alist, signaling an error when there is no body.
+An empty JSON object parses to nil, which some actions legitimately
+return, so it is not treated as a failure."
   (goto-char (point-min))
   (unless (re-search-forward "\r?\n\r?\n" nil t)
     (error "Response has no body"))
-  (or (assq 'api (xml-parse-region (point) (point-max)))
-      (error "Response is not a MediaWiki API document")))
+  (wp--parse-json (buffer-substring-no-properties (point) (point-max))))
+
+(defun wp--parse-json (string)
+  "Parse STRING as a MediaWiki JSON response into an alist.
+Objects become alists and arrays become lists, matching how
+`mediawiki-api-call' parses responses in mediawiki-el 3.0.0 and later."
+  (json-parse-string string
+                     :object-type 'alist
+                     :array-type 'list
+                     :null-object nil
+                     :false-object nil))
 
 (defun wp--open-page-buffer (title)
   "Open TITLE for editing in a buffer.
@@ -235,17 +244,13 @@ Returns the parsed HTML as a string."
                         (cons "prop" "text")
                         (cons "disableeditsection" "1")
                         (cons "preview" "1"))))
-         (text-element (assq 'text (cddr result))))
-    (wp--extract-preview-html text-element)))
-
-(defun wp--extract-preview-html (text-element)
-  "Extract HTML string from TEXT-ELEMENT returned by parse API."
-  (when text-element
-    (let ((content (cddr text-element)))
-      (cond
-       ((stringp (car content)) (car content))
-       ((stringp (car (last text-element))) (car (last text-element)))
-       (t nil)))))
+         (parse-result (alist-get 'parse result))
+         (text-data (alist-get 'text parse-result)))
+    (cond
+     ((stringp text-data) text-data)
+     ((and (listp text-data) (assq '* text-data))
+      (alist-get '* text-data))
+     (t ""))))
 
 (defun wp--ensure-logged-in ()
   "Ensure we have an active session, prompting for login if needed.
@@ -271,21 +276,24 @@ timestamp, user, comment, size, minor."
                         (cons "prop" "revisions")
                         (cons "rvprop" "ids|timestamp|user|comment|size|flags")
                         (cons "rvlimit" (number-to-string (or limit 50))))))
-         (pages (cddr (assq 'pages (cddr result))))
-         (page (car pages))
-         (revisions (cddr (assq 'revisions (cddr page)))))
+         (revisions (alist-get 'revisions (wp--response-page result))))
     (mapcar #'wp--parse-revision revisions)))
 
+(defun wp--response-page (response)
+  "Return the page alist from a single-title query RESPONSE, or nil.
+Pages arrive keyed by page ID, so the entry's value is the page; these
+queries name one title, so the first entry is the page asked for."
+  (cdar (alist-get 'pages (alist-get 'query response))))
+
 (defun wp--parse-revision (rev)
-  "Parse a revision element REV into an alist."
-  (let ((attrs (cadr rev)))
-    `((revid . ,(wp--parse-number (cdr (assq 'revid attrs))))
-      (parentid . ,(wp--parse-number (cdr (assq 'parentid attrs))))
-      (timestamp . ,(cdr (assq 'timestamp attrs)))
-      (user . ,(cdr (assq 'user attrs)))
-      (comment . ,(or (cdr (assq 'comment attrs)) ""))
-      (size . ,(wp--parse-number (cdr (assq 'size attrs))))
-      (minor . ,(assq 'minor attrs)))))
+  "Parse a revision REV alist."
+  `((revid . ,(wp--parse-number (alist-get 'revid rev)))
+    (parentid . ,(wp--parse-number (alist-get 'parentid rev)))
+    (timestamp . ,(alist-get 'timestamp rev))
+    (user . ,(alist-get 'user rev))
+    (comment . ,(or (alist-get 'comment rev) ""))
+    (size . ,(wp--parse-number (alist-get 'size rev)))
+    (minor . ,(alist-get 'minor rev))))
 
 (defun wp--parse-number (value)
   "Parse VALUE as a number.
@@ -308,14 +316,12 @@ Returns a cons cell (REVID . CONTENT), or nil if the page doesn't exist."
                         (cons "rvprop" "ids|content")
                         (cons "rvslots" "main")
                         (cons "rvlimit" "1"))))
-         (pages (cddr (assq 'pages (cddr result))))
-         (page (car pages))
-         (revisions (cddr (assq 'revisions (cddr page))))
-         (rev (car revisions))
-         (revid (wp--parse-number (cdr (assq 'revid (cadr rev)))))
-         (content (wp--extract-revision-content rev)))
-    (when (and revid content)
-      (cons revid content))))
+         (rev (car (alist-get 'revisions (wp--response-page result)))))
+    (when rev
+      (let ((revid (wp--parse-number (alist-get 'revid rev)))
+            (content (wp--extract-revision-content rev)))
+        (when (and revid content)
+          (cons revid content))))))
 
 (defun wp--get-revision-content (title revid)
   "Fetch the wikitext content of TITLE at revision REVID."
@@ -328,22 +334,16 @@ Returns a cons cell (REVID . CONTENT), or nil if the page doesn't exist."
                         (cons "rvslots" "main")
                         (cons "rvstartid" (number-to-string revid))
                         (cons "rvendid" (number-to-string revid)))))
-         (pages (cddr (assq 'pages (cddr result))))
-         (page (car pages))
-         (revisions (cddr (assq 'revisions (cddr page))))
-         (rev (car revisions)))
-    (wp--extract-revision-content rev)))
+         (revisions (alist-get 'revisions (wp--response-page result))))
+    (wp--extract-revision-content (car revisions))))
 
 (defun wp--extract-revision-content (rev)
-  "Extract wikitext content from revision element REV."
+  "Extract wikitext content from revision alist REV.
+The slot's text is under the `*' key: mediawiki-el requests the API's
+default output format, where a slot carries its content there rather
+than under `content'."
   (when rev
-    (let* ((slots (assq 'slots (cddr rev)))
-           (slot (assq 'slot (cddr slots))))
-      (when slot
-        (let ((content (car (last slot))))
-          (if (stringp content)
-              content
-            nil))))))
+    (alist-get '* (alist-get 'main (alist-get 'slots rev)))))
 
 (defun wp--compare-revisions (from-rev to-rev)
   "Get diff between FROM-REV and TO-REV revision IDs.
@@ -353,16 +353,8 @@ Returns the diff HTML as a string."
                   site "compare"
                   (list (cons "fromrev" (number-to-string from-rev))
                         (cons "torev" (number-to-string to-rev)))))
-         (diff-body (cddr result)))
-    (wp--extract-diff-content diff-body)))
-
-(defun wp--extract-diff-content (diff-body)
-  "Extract diff content string from DIFF-BODY."
-  (when diff-body
-    (let ((body-element (assq 'body diff-body)))
-      (if body-element
-          (car (seq-filter #'stringp (cddr body-element)))
-        (car (seq-filter #'stringp diff-body))))))
+         (body (alist-get '* (alist-get 'compare result))))
+    (and (stringp body) body)))
 
 (defun wp--get-watchlist (&optional limit days)
   "Fetch the user's watchlist.
@@ -382,8 +374,8 @@ creations."
                         (cons "wltype" "edit|new")
                         (cons "wlend" end-time)
                         (cons "wllimit" (number-to-string (or limit 50))))))
-         (watchlist (cddr (assq 'watchlist (cddr result)))))
-    (mapcar #'wp--parse-watchlist-entry watchlist)))
+         (watchlist (alist-get 'watchlist (alist-get 'query result))))
+    (mapcar #'wp--parse-watchlist-entry (or watchlist '()))))
 
 (defun wp--get-watchlist-titles ()
   "Return every page title on the user's watchlist for the active site.
@@ -394,42 +386,43 @@ complete set of watched pages rather than recent edit events."
         (titles nil)
         (more t))
     (while more
-      (let* ((api (wp--api-post site "query"
-                                (append (list (cons "list" "watchlistraw")
-                                              (cons "wrlimit" "max"))
-                                        continue)))
-             ;; In XML output the raw watchlist sits directly under
-             ;; <api>, not inside <query> like other list modules.
-             (raw (or (assq 'watchlistraw (cddr api))
-                      (assq 'watchlistraw (cddr (assq 'query (cddr api)))))))
-        (dolist (entry (cddr raw))
-          (when (consp entry)
-            (push (cdr (assq 'title (cadr entry))) titles)))
-        (setq continue (wp--continue-params api)
+      (let* ((response (wp--api-post site "query"
+                                     (append (list (cons "list" "watchlistraw")
+                                                   (cons "wrlimit" "max"))
+                                             continue)))
+             ;; The raw watchlist is returned at the top level rather
+             ;; than under `query' like other list modules.
+             (raw (or (alist-get 'watchlistraw response)
+                      (alist-get 'watchlistraw (alist-get 'query response)))))
+        (dolist (entry raw)
+          (when-let* ((title (alist-get 'title entry)))
+            (push title titles)))
+        (setq continue (wp--continue-params response)
               more (and continue t))))
     (delete-dups (nreverse titles))))
 
-(defun wp--continue-params (api)
-  "Return the query parameters needed to continue the API result, or nil.
-The `continue' element's attributes are sent back verbatim on the next
-request, as the MediaWiki API requires."
-  (let ((continue (assq 'continue (cddr api))))
-    (when continue
-      (mapcar (lambda (attr)
-                (cons (symbol-name (car attr)) (cdr attr)))
-              (cadr continue)))))
+(defun wp--continue-params (response)
+  "Return the query parameters needed to continue RESPONSE, or nil.
+The `continue' object's fields are sent back verbatim on the next
+request, as the MediaWiki API requires.  Values may be numbers, which
+the API expects as strings."
+  (mapcar (lambda (field)
+            (cons (symbol-name (car field))
+                  (if (stringp (cdr field))
+                      (cdr field)
+                    (format "%s" (cdr field)))))
+          (alist-get 'continue response)))
 
 (defun wp--parse-watchlist-entry (entry)
-  "Parse a watchlist ENTRY element into an alist."
-  (let ((attrs (cadr entry)))
-    `((title . ,(cdr (assq 'title attrs)))
-      (revid . ,(wp--parse-number (cdr (assq 'revid attrs))))
-      (old_revid . ,(wp--parse-number (cdr (assq 'old_revid attrs))))
-      (timestamp . ,(cdr (assq 'timestamp attrs)))
-      (user . ,(cdr (assq 'user attrs)))
-      (comment . ,(or (cdr (assq 'comment attrs)) ""))
-      (oldlen . ,(wp--parse-number (cdr (assq 'oldlen attrs))))
-      (newlen . ,(wp--parse-number (cdr (assq 'newlen attrs)))))))
+  "Parse a watchlist ENTRY alist."
+  `((title . ,(alist-get 'title entry))
+    (revid . ,(wp--parse-number (alist-get 'revid entry)))
+    (old_revid . ,(wp--parse-number (alist-get 'old_revid entry)))
+    (timestamp . ,(alist-get 'timestamp entry))
+    (user . ,(alist-get 'user entry))
+    (comment . ,(or (alist-get 'comment entry) ""))
+    (oldlen . ,(wp--parse-number (alist-get 'oldlen entry)))
+    (newlen . ,(wp--parse-number (alist-get 'newlen entry)))))
 
 (defun wp--thank-revision (revid)
   "Send a thank notification for revision REVID.
@@ -446,28 +439,10 @@ Returns non-nil on success."
   (let* ((result (mediawiki-api-call
                   site "query"
                   (list (cons "meta" "tokens")
-                        (cons "type" "csrf")))))
-    (wp--extract-csrf-token result)))
-
-(defun wp--extract-csrf-token (result)
-  "Extract CSRF token from API RESULT."
-  (let ((token (wp--find-token-in-tree result)))
-    (or token
+                        (cons "type" "csrf"))))
+         (tokens (alist-get 'tokens (alist-get 'query result))))
+    (or (alist-get 'csrftoken tokens)
         (error "Failed to get CSRF token"))))
-
-(defun wp--find-token-in-tree (tree)
-  "Recursively search TREE for csrftoken attribute."
-  (cond
-   ((null tree) nil)
-   ((not (listp tree)) nil)
-   ((and (listp tree) (assq 'csrftoken (cadr tree)))
-    (cdr (assq 'csrftoken (cadr tree))))
-   ((and (listp tree) (assq 'csrftoken tree))
-    (cdr (assq 'csrftoken tree)))
-   (t (let ((found nil))
-        (dolist (elem tree found)
-          (when (and (not found) (listp elem))
-            (setq found (wp--find-token-in-tree elem))))))))
 
 (defun wp--get-watch-token (site)
   "Get a watch token for SITE."
@@ -475,11 +450,10 @@ Returns non-nil on success."
                   site "query"
                   (list (cons "meta" "tokens")
                         (cons "type" "watch"))))
-         (tokens-elem (assq 'tokens (cddr result)))
-         (token-attrs (when tokens-elem (cadr tokens-elem))))
-    (or (cdr (assq 'watchtoken token-attrs))
-        (cdr (assq 'csrftoken token-attrs))
-        (wp--extract-csrf-token result))))
+         (tokens (alist-get 'tokens (alist-get 'query result))))
+    (or (alist-get 'watchtoken tokens)
+        (alist-get 'csrftoken tokens)
+        (error "Failed to get watch token"))))
 
 (defun wp--set-watch (title unwatch)
   "Add or remove TITLE from the user's watchlist.
@@ -561,23 +535,22 @@ Returns a list of contribution alists."
                         (cons "ucuser" username)
                         (cons "ucprop" "ids|title|timestamp|comment|sizediff|flags")
                         (cons "uclimit" (number-to-string (or limit 50))))))
-         (contribs (cddr (assq 'usercontribs (cddr result)))))
-    (mapcar #'wp--parse-contrib-entry contribs)))
+         (contribs (alist-get 'usercontribs (alist-get 'query result))))
+    (mapcar #'wp--parse-contrib-entry (or contribs '()))))
 
 (defun wp--format-timestamp-for-api (time)
   "Format TIME (as seconds since epoch) for the MediaWiki API."
   (format-time-string "%Y-%m-%dT%H:%M:%SZ" (seconds-to-time time) t))
 
 (defun wp--parse-contrib-entry (entry)
-  "Parse a user contribution ENTRY element into an alist."
-  (let ((attrs (cadr entry)))
-    `((revid . ,(wp--parse-number (cdr (assq 'revid attrs))))
-      (parentid . ,(wp--parse-number (cdr (assq 'parentid attrs))))
-      (title . ,(cdr (assq 'title attrs)))
-      (timestamp . ,(cdr (assq 'timestamp attrs)))
-      (comment . ,(or (cdr (assq 'comment attrs)) ""))
-      (sizediff . ,(wp--parse-number (cdr (assq 'sizediff attrs))))
-      (minor . ,(assq 'minor attrs)))))
+  "Parse a user contribution ENTRY alist."
+  `((revid . ,(wp--parse-number (alist-get 'revid entry)))
+    (parentid . ,(wp--parse-number (alist-get 'parentid entry)))
+    (title . ,(alist-get 'title entry))
+    (timestamp . ,(alist-get 'timestamp entry))
+    (comment . ,(or (alist-get 'comment entry) ""))
+    (sizediff . ,(wp--parse-number (alist-get 'sizediff entry)))
+    (minor . ,(alist-get 'minor entry))))
 
 ;;;; Reverting edits
 
