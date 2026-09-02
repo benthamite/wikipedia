@@ -117,8 +117,11 @@ It builds on top of @samp{mediawiki.el}, which handles the low-level protocol de
 and adds higher-level workflows for editing, reviewing, and managing Wikipedia
 content.
 
-The package requires Emacs 29.1 or later and @samp{mediawiki.el} for the
-underlying API communication.  Optionally, @samp{gptel} provides AI-powered
+The package requires Emacs 29.1 or later and @samp{mediawiki.el} 3.0.0 or
+later for the underlying API communication.  That release changed
+@samp{mediawiki.el} from XML to JSON for API responses; earlier versions
+return a shape this package can no longer read, so upgrade
+@samp{mediawiki.el} alongside this package.  Optionally, @samp{gptel} provides AI-powered
 features (citation generation, edit summary generation, and watchlist
 review scoring), and @samp{pangram.el} provides AI-generated text detection.
 When available, corresponding groups appear in the transient menu

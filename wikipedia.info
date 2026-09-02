@@ -104,14 +104,17 @@ Wikipedia.  It builds on top of ‘mediawiki.el’, which handles the
 low-level protocol details, and adds higher-level workflows for editing,
 reviewing, and managing Wikipedia content.
 
-   The package requires Emacs 29.1 or later and ‘mediawiki.el’ for the
-underlying API communication.  Optionally, ‘gptel’ provides AI-powered
-features (citation generation, edit summary generation, and watchlist
-review scoring), and ‘pangram.el’ provides AI-generated text detection.
-When available, corresponding groups appear in the transient menu (*note
-Transient menu::).  Before using any commands, you must configure at
-least one wiki site via ‘mediawiki-site-alist’ and establish a session
-with ‘wikipedia-login’ (*note Session management::).
+   The package requires Emacs 29.1 or later and ‘mediawiki.el’ 3.0.0 or
+later for the underlying API communication.  That release changed
+‘mediawiki.el’ from XML to JSON for API responses; earlier versions
+return a shape this package can no longer read, so upgrade
+‘mediawiki.el’ alongside this package.  Optionally, ‘gptel’ provides
+AI-powered features (citation generation, edit summary generation, and
+watchlist review scoring), and ‘pangram.el’ provides AI-generated text
+detection.  When available, corresponding groups appear in the transient
+menu (*note Transient menu::).  Before using any commands, you must
+configure at least one wiki site via ‘mediawiki-site-alist’ and
+establish a session with ‘wikipedia-login’ (*note Session management::).
 
    The package is organized around several core workflows:
 
@@ -1244,51 +1247,51 @@ File: wikipedia.info,  Node: Variable index,  Prev: Function index,  Up: Indices
 Tag Table:
 Node: Top222
 Node: Overview1772
-Node: User options4604
-Node: Diff display4894
-Node: Draft storage5643
-Node: XTools integration6656
-Node: Local database7357
-Node: Synchronization7825
-Node: AI configuration8593
-Node: Title completion (1)11582
-Node: Commands12166
-Node: Session management12551
-Node: Page editing13103
-Node: Preview15363
-Node: Draft management16338
-Node: Watchlist17834
-Node: Navigation18691
-Node: Actions19362
-Node: Unread tracking20120
-Node: Managing watched pages20733
-Node: Full keybinding reference21182
-Node: Revision history23025
-Node: Viewing and comparing revisions23569
-Node: Full keybinding reference (1)24594
-Node: User inspection26131
-Node: Contribution actions26799
-Node: User page and profile commands27633
-Node: Sending thanks28399
-Node: Full keybinding reference (2)28843
-Node: XTools statistics30377
-Node: User statistics30954
-Node: Page statistics31761
-Node: Synchronization and local mirror32365
-Node: Synchronizing pages32876
-Node: Browsing the local mirror34472
-Node: Local revision history35879
-Node: Database management37080
-Node: Diff follow mode37595
-Node: AI commands38939
-Node: Citation generation39295
-Node: Edit summary generation39934
-Node: Watchlist review40913
-Node: Title completion42372
-Node: Transient menu45214
-Node: Indices46557
-Node: Function index46693
-Node: Variable index53599
+Node: User options4816
+Node: Diff display5106
+Node: Draft storage5855
+Node: XTools integration6868
+Node: Local database7569
+Node: Synchronization8037
+Node: AI configuration8805
+Node: Title completion (1)11794
+Node: Commands12378
+Node: Session management12763
+Node: Page editing13315
+Node: Preview15575
+Node: Draft management16550
+Node: Watchlist18046
+Node: Navigation18903
+Node: Actions19574
+Node: Unread tracking20332
+Node: Managing watched pages20945
+Node: Full keybinding reference21394
+Node: Revision history23237
+Node: Viewing and comparing revisions23781
+Node: Full keybinding reference (1)24806
+Node: User inspection26343
+Node: Contribution actions27011
+Node: User page and profile commands27845
+Node: Sending thanks28611
+Node: Full keybinding reference (2)29055
+Node: XTools statistics30589
+Node: User statistics31166
+Node: Page statistics31973
+Node: Synchronization and local mirror32577
+Node: Synchronizing pages33088
+Node: Browsing the local mirror34684
+Node: Local revision history36091
+Node: Database management37292
+Node: Diff follow mode37807
+Node: AI commands39151
+Node: Citation generation39507
+Node: Edit summary generation40146
+Node: Watchlist review41125
+Node: Title completion42584
+Node: Transient menu45426
+Node: Indices46769
+Node: Function index46905
+Node: Variable index53811
 
 End Tag Table
 
