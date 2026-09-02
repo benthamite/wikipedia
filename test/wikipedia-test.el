@@ -1521,13 +1521,13 @@
                    '("Paul Ehrlich" "Paul Ehrlich Institute" "Paul R. Ehrlich")))))
 
 (ert-deftest completion-search-titles/restricts-each-word-to-title ()
-  "The search query requires every typed word to appear in the title."
+  "The search query requires every typed word to begin a word of the title."
   (let (params)
     (cl-letf (((symbol-function 'wikipedia-completion--generator-titles)
                (lambda (p) (setq params p) nil)))
-      (wikipedia-completion--search-titles "Paul  Ehrlich")
+      (wikipedia-completion--search-titles "Ehrlich  pau")
       (should (equal (cdr (assoc "gsrsearch" params))
-                     "intitle:Paul intitle:Ehrlich"))
+                     "intitle:Ehrlich* intitle:pau*"))
       (should (equal (cdr (assoc "generator" params)) "search")))))
 
 (ert-deftest completion-generator-titles/no-results ()

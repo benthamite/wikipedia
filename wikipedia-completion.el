@@ -67,13 +67,16 @@ cached for `wikipedia-completion--cache-ttl' seconds."
 
 (defun wikipedia-completion--search-titles (input)
   "Return titles from a title-restricted search for INPUT, in ranking order.
-Each word of INPUT must occur in the title, in any position."
+Each word of INPUT must begin a word of the title, in any position.
+The search engine matches whole words only, so every word carries a
+trailing wildcard; without it a partially typed word such as \"pau\"
+matches nothing while \"paul\" does."
   (let ((words (split-string input "[[:space:]]+" t)))
     (when words
       (wikipedia-completion--generator-titles
        (list (cons "generator" "search")
              (cons "gsrsearch"
-                   (mapconcat (lambda (w) (concat "intitle:" w)) words " "))
+                   (mapconcat (lambda (w) (concat "intitle:" w "*")) words " "))
              (cons "gsrlimit" (number-to-string wikipedia-completion-limit)))))))
 
 (defun wikipedia-completion--generator-titles (generator-params)
