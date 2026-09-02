@@ -39,6 +39,9 @@ Populated by `wikipedia-ai-review-watchlist'.")
 (defvar-local wikipedia-watchlist--original-group-order nil
   "Saved group order before sorting by score, for toggling back.")
 
+(defvar-local wikipedia-watchlist--site nil
+  "Canonical site the entries in this buffer were fetched from.")
+
 (defface wikipedia-watchlist-unread
   '((t :weight bold))
   "Face for unread watchlist entries.")
@@ -118,6 +121,7 @@ and can typically be skipped during review.")
   (interactive)
   ;; 500 is the MediaWiki API maximum for list queries
   (let ((entries (wp--get-watchlist 500)))
+    (setq wikipedia-watchlist--site (wp--canonical-site))
     (setq wikipedia-watchlist--entries entries)
     (setq wikipedia-watchlist--grouped-entries
           (wikipedia-watchlist--group-entries entries))
@@ -422,23 +426,54 @@ Entry IDs are tagged cons cells: (group . TITLE) for group headers,
     (wp--open-page-buffer title)))
 
 (defun wikipedia-watchlist--mark-at-point-read ()
-  "Mark the entry at point as read and refresh display."
+  "Mark the entry at point as read and refresh display.
+The entry is redrawn as read immediately; if the server rejects the
+request, the local read state is rolled back so that the display
+never claims a state the server does not hold."
   (let ((id (tabulated-list-get-id))
-        (title nil))
+        (title nil)
+        (revids nil))
     (cond
      ((and (consp id) (eq (car id) 'group))
       (setq title (cdr id))
       (let ((entries (alist-get title wikipedia-watchlist--grouped-entries nil nil #'equal)))
-        (dolist (entry entries)
-          (puthash (alist-get 'revid entry) t wikipedia-watchlist--read))))
+        (setq revids (mapcar (lambda (entry) (alist-get 'revid entry)) entries))))
      ((and (consp id) (eq (car id) 'child))
       (setq title (cadr id))
-      (let ((revid (cddr id)))
-        (puthash revid t wikipedia-watchlist--read))))
+      (setq revids (list (cddr id)))))
     (when title
-      (wp--mark-pages-seen-async (list title)))
-    (wikipedia-watchlist--rebuild-list)
-    (tabulated-list-print t)))
+      (wikipedia-watchlist--mark-read-async (list title) revids))))
+
+(defun wikipedia-watchlist--mark-read-async (titles revids &optional callback)
+  "Mark REVIDS as read locally and TITLES as seen on the server.
+Revisions that were unread before the call are rolled back to unread
+if the server request fails.  CALLBACK, if non-nil, is called with
+non-nil on success and nil on failure after the display is updated."
+  (let ((buffer (current-buffer))
+        (newly-read (seq-remove (lambda (revid)
+                                  (gethash revid wikipedia-watchlist--read))
+                                revids)))
+    (dolist (revid newly-read)
+      (puthash revid t wikipedia-watchlist--read))
+    (wikipedia-watchlist--redisplay)
+    (wp--mark-pages-seen-async
+     titles
+     (lambda (success)
+       (when (and (not success) (buffer-live-p buffer))
+         (with-current-buffer buffer
+           (dolist (revid newly-read)
+             (remhash revid wikipedia-watchlist--read))
+           (wikipedia-watchlist--redisplay))
+         (message "Could not mark %s as read on the server"
+                  (if (= (length titles) 1) (car titles)
+                    (format "%d pages" (length titles)))))
+       (when callback
+         (funcall callback success))))))
+
+(defun wikipedia-watchlist--redisplay ()
+  "Rebuild and reprint the watchlist entries."
+  (wikipedia-watchlist--rebuild-list)
+  (tabulated-list-print t))
 
 (defun wikipedia-watchlist-show-diff ()
   "Show the diff for the change at point.
@@ -492,18 +527,15 @@ spanning from the oldest base revision to the newest revision."
 (defun wikipedia-watchlist-mark-all-read ()
   "Mark all entries in the watchlist as read."
   (interactive)
-  (let ((titles (mapcar #'car wikipedia-watchlist--grouped-entries)))
-    (dolist (entry wikipedia-watchlist--entries)
-      (puthash (alist-get 'revid entry) t wikipedia-watchlist--read))
-    (wikipedia-watchlist--rebuild-list)
-    (tabulated-list-print t)
+  (let ((titles (mapcar #'car wikipedia-watchlist--grouped-entries))
+        (revids (mapcar (lambda (entry) (alist-get 'revid entry))
+                        wikipedia-watchlist--entries)))
     (message "Marking %d pages as read..." (length titles))
-    (wp--mark-pages-seen-async
-     titles
+    (wikipedia-watchlist--mark-read-async
+     titles revids
      (lambda (success)
-       (if success
-           (message "Marked %d pages as read" (length titles))
-         (message "Some pages could not be marked as read"))))))
+       (when success
+         (message "Marked %d pages as read" (length titles)))))))
 
 ;;;###autoload
 (defun wikipedia-watchlist-watch (title)

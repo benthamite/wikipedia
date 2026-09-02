@@ -29,6 +29,8 @@
 
 (require 'mediawiki)
 (require 'mm-url)
+(require 'seq)
+(require 'url-parse)
 
 (declare-function mediawiki-make-api-url "mediawiki-api")
 (declare-function url-http-post "mediawiki-http")
@@ -63,7 +65,13 @@ Unlike `mediawiki-api-call', this does not expect the response to contain
 an element named after the action.  This is needed for APIs like `thank'
 that return `result' instead of the action name.
 Returns non-nil on success, signals an error on failure."
-  ;; Build request, parse XML response, and check for API-level errors.
+  (wp--api-post site action params)
+  t)
+
+(defun wp--api-post (site action params)
+  "POST ACTION with PARAMS to SITE and return the parsed `api' element.
+Signals an error when the response cannot be parsed or carries a
+MediaWiki `error' element."
   (let* ((url (mediawiki-make-api-url site))
          (all-params (append params
                              (list (cons "format" "xml")
@@ -75,24 +83,59 @@ Returns non-nil on success, signals an error on failure."
                           (xml-parse-region (point-min) (point-max))))))
     (unless result
       (error "Failed to parse API response"))
-    (let ((error-elem (assq 'error (cddr result))))
-      (when error-elem
-        (let ((code (cdr (assq 'code (cadr error-elem))))
-              (info (cdr (assq 'info (cadr error-elem)))))
-          (error "API error (%s): %s" code info))))
-    t))
+    (wp--check-api-error result)
+    result))
+
+(defun wp--check-api-error (api)
+  "Signal an error if the parsed API element carries an `error' child."
+  (let ((error-elem (assq 'error (cddr api))))
+    (when error-elem
+      (error "API error (%s): %s"
+             (cdr (assq 'code (cadr error-elem)))
+             (cdr (assq 'info (cadr error-elem)))))))
+
+(defun wp--active-site ()
+  "Return the active site name, or nil when no session is active."
+  (or wp--current-site
+      (bound-and-true-p mediawiki-site)))
 
 (defun wp--get-site ()
   "Return the current site, signaling an error if none is active."
-  (or wp--current-site
-      (bound-and-true-p mediawiki-site)
+  (or (wp--active-site)
       (error "No active wiki session; use `wikipedia-login' first")))
+
+(defun wp--site-url (site)
+  "Return the base URL configured for SITE in `mediawiki-site-alist'.
+Entries are either mediawiki.el's positional form (NAME URL ...) or a
+plist form (NAME :url URL ...)."
+  (let ((site-info (cdr (assoc site mediawiki-site-alist))))
+    (or (plist-get site-info :url)
+        (car-safe site-info)
+        (error "Cannot determine URL for site %s" site))))
+
+(defun wp--canonical-site (&optional site)
+  "Return the canonical identifier of SITE, defaulting to the active site.
+Site names in `mediawiki-site-alist' are user-chosen labels, so
+persistent state (database rows, drafts, cached revisions) is keyed by
+the host of the site's URL instead, e.g. \"en.wikipedia.org\"."
+  (let ((site (or site (wp--get-site))))
+    (or (url-host (url-generic-parse-url (wp--site-url site)))
+        (error "Cannot determine host for site %s" site))))
+
+(defun wp--site-name-for-canonical (canonical)
+  "Return the `mediawiki-site-alist' name whose host is CANONICAL, or nil."
+  (seq-find (lambda (name)
+              (ignore-errors (equal (wp--canonical-site name) canonical)))
+            (mapcar #'car mediawiki-site-alist)))
 
 ;;;; Async API calls
 
 (defun wp--api-call-async (action params &optional callback)
   "Make an async API call with ACTION and PARAMS.
-CALLBACK is called with non-nil on success, nil on failure."
+CALLBACK is called with non-nil on success, nil on failure.  A
+response counts as a success only when the HTTP status is 2xx and the
+XML body carries no MediaWiki `error' element: the API reports
+failures such as `badtoken' with HTTP 200."
   (let* ((site (wp--get-site))
          (url (mediawiki-make-api-url site))
          (all-params (append params
@@ -105,19 +148,39 @@ CALLBACK is called with non-nil on success, nil on failure."
     (url-retrieve
      url
      (lambda (status callback-arg)
-       ;; Check both the status plist and the raw HTTP status line for a 2xx
-       ;; response; `url-retrieve' sometimes reports success in one but not
-       ;; the other depending on redirect handling.
        (let ((success (and (not (plist-get status :error))
-                           (progn
-                             (goto-char (point-min))
-                             (looking-at-p "HTTP/[0-9.]+ 2")))))
+                           (wp--async-response-success-p action))))
          (when (buffer-live-p (current-buffer))
            (kill-buffer))
          (when callback-arg
            (funcall callback-arg success))))
      (list callback)
      t nil)))
+
+(defun wp--async-response-success-p (action)
+  "Return non-nil if the HTTP response in the current buffer succeeded.
+ACTION names the API action for error messages.  Checks the raw HTTP
+status line for a 2xx response, since `url-retrieve' sometimes reports
+success in the status plist but not the status line depending on
+redirect handling, then parses the XML body for an API error."
+  (goto-char (point-min))
+  (and (looking-at-p "HTTP/[0-9.]+ 2")
+       (condition-case err
+           (progn
+             (wp--check-api-error (wp--parse-response-body))
+             t)
+         (error
+          (message "wikipedia: %s failed: %s" action (error-message-string err))
+          nil))))
+
+(defun wp--parse-response-body ()
+  "Parse the XML body after the HTTP headers in the current buffer.
+Returns the `api' element, signaling an error when there is none."
+  (goto-char (point-min))
+  (unless (re-search-forward "\r?\n\r?\n" nil t)
+    (error "Response has no body"))
+  (or (assq 'api (xml-parse-region (point) (point-max)))
+      (error "Response is not a MediaWiki API document")))
 
 (defun wp--open-page-buffer (title)
   "Open TITLE for editing in a buffer.
@@ -321,6 +384,40 @@ creations."
                         (cons "wllimit" (number-to-string (or limit 50))))))
          (watchlist (cddr (assq 'watchlist (cddr result)))))
     (mapcar #'wp--parse-watchlist-entry watchlist)))
+
+(defun wp--get-watchlist-titles ()
+  "Return every page title on the user's watchlist for the active site.
+Uses the `watchlistraw' list with continuation, so the result is the
+complete set of watched pages rather than recent edit events."
+  (let ((site (wp--get-site))
+        (continue nil)
+        (titles nil)
+        (more t))
+    (while more
+      (let* ((api (wp--api-post site "query"
+                                (append (list (cons "list" "watchlistraw")
+                                              (cons "wrlimit" "max"))
+                                        continue)))
+             ;; In XML output the raw watchlist sits directly under
+             ;; <api>, not inside <query> like other list modules.
+             (raw (or (assq 'watchlistraw (cddr api))
+                      (assq 'watchlistraw (cddr (assq 'query (cddr api)))))))
+        (dolist (entry (cddr raw))
+          (when (consp entry)
+            (push (cdr (assq 'title (cadr entry))) titles)))
+        (setq continue (wp--continue-params api)
+              more (and continue t))))
+    (delete-dups (nreverse titles))))
+
+(defun wp--continue-params (api)
+  "Return the query parameters needed to continue the API result, or nil.
+The `continue' element's attributes are sent back verbatim on the next
+request, as the MediaWiki API requires."
+  (let ((continue (assq 'continue (cddr api))))
+    (when continue
+      (mapcar (lambda (attr)
+                (cons (symbol-name (car attr)) (cdr attr)))
+              (cadr continue)))))
 
 (defun wp--parse-watchlist-entry (entry)
   "Parse a watchlist ENTRY element into an alist."

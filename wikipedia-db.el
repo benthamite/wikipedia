@@ -5,9 +5,16 @@
 ;;; Commentary:
 
 ;; Local SQLite database for storing Wikipedia pages and revisions.
+;;
+;; Pages are identified by (TITLE, SITE), where SITE is the canonical
+;; site identifier from `wp--canonical-site' (e.g. "en.wikipedia.org").
+;; Every page-level operation takes SITE explicitly: revision IDs and
+;; titles are only unique within one wiki, so nothing here guesses a
+;; site on the caller's behalf.
 
 ;;; Code:
 
+(require 'seq)
 (require 'sqlite)
 
 (defgroup wikipedia-db nil
@@ -19,9 +26,6 @@
   "Path to the SQLite database file."
   :type 'file
   :group 'wikipedia-db)
-
-(defconst wikipedia-db-default-site "en.wikipedia.org"
-  "Default site for database operations.")
 
 (defvar wikipedia-db--connection nil
   "Active database connection.")
@@ -90,19 +94,24 @@
     (sqlite-close wikipedia-db--connection)
     (setq wikipedia-db--connection nil)))
 
-(defun wikipedia-db-get-page (title &optional site)
+(defun wikipedia-db--check-site (site)
+  "Signal an error unless SITE is a non-empty canonical site string."
+  (unless (and (stringp site) (not (string-empty-p site)))
+    (error "Database operation requires a site, got %S" site)))
+
+(defun wikipedia-db-get-page (title site)
   "Get page record for TITLE from SITE.
 Returns a list (ID TITLE SITE LAST_SYNCED WATCHED) or nil."
-  (let ((db (wikipedia-db--ensure-connection))
-        (site (or site wikipedia-db-default-site)))
+  (wikipedia-db--check-site site)
+  (let ((db (wikipedia-db--ensure-connection)))
     (car (sqlite-select db
                         "SELECT id, title, site, last_synced, watched FROM pages WHERE title = ? AND site = ?"
                         (list title site)))))
 
-(defun wikipedia-db-insert-page (title &optional site)
+(defun wikipedia-db-insert-page (title site)
   "Insert or get page record for TITLE from SITE.  Return page id."
-  (let ((db (wikipedia-db--ensure-connection))
-        (site (or site wikipedia-db-default-site)))
+  (wikipedia-db--check-site site)
+  (let ((db (wikipedia-db--ensure-connection)))
     (sqlite-execute db
                     "INSERT OR IGNORE INTO pages (title, site) VALUES (?, ?)"
                     (list title site))
@@ -117,19 +126,35 @@ Returns a list (ID TITLE SITE LAST_SYNCED WATCHED) or nil."
                     "UPDATE pages SET last_synced = ? WHERE id = ?"
                     (list (time-convert nil 'integer) page-id))))
 
-(defun wikipedia-db-set-watched (title watched &optional site)
+(defun wikipedia-db-set-watched (title watched site)
   "Set WATCHED status for page TITLE from SITE."
-  (let ((db (wikipedia-db--ensure-connection))
-        (site (or site wikipedia-db-default-site)))
+  (let ((db (wikipedia-db--ensure-connection)))
     (wikipedia-db-insert-page title site)
     (sqlite-execute db
                     "UPDATE pages SET watched = ? WHERE title = ? AND site = ?"
                     (list (if watched 1 0) title site))))
 
-(defun wikipedia-db-get-watched-pages (&optional site)
-  "Get all watched pages from SITE."
-  (let ((db (wikipedia-db--ensure-connection))
-        (site (or site wikipedia-db-default-site)))
+(defun wikipedia-db-reconcile-watched (titles site)
+  "Make TITLES exactly the set of watched pages for SITE.
+Pages in TITLES are inserted if missing and marked watched; every
+other page stored for SITE is marked unwatched.  Returns a cons
+\(ADDED . REMOVED) with the number of pages newly marked watched and
+the number newly marked unwatched."
+  (wikipedia-db--check-site site)
+  (let* ((db (wikipedia-db--ensure-connection))
+         (before (mapcar #'cadr (wikipedia-db-get-watched-pages site)))
+         (added (seq-count (lambda (title) (not (member title before))) titles))
+         (removed (seq-count (lambda (title) (not (member title titles))) before)))
+    (sqlite-execute db "UPDATE pages SET watched = 0 WHERE site = ?" (list site))
+    (dolist (title titles)
+      (wikipedia-db-set-watched title t site))
+    (cons added removed)))
+
+(defun wikipedia-db-get-watched-pages (site)
+  "Get all watched pages from SITE.
+Returns rows of (ID TITLE LAST_SYNCED)."
+  (wikipedia-db--check-site site)
+  (let ((db (wikipedia-db--ensure-connection)))
     (sqlite-select db
                    "SELECT id, title, last_synced FROM pages WHERE watched = 1 AND site = ?"
                    (list site))))
@@ -156,15 +181,19 @@ newest first."
                     FROM revisions WHERE page_id = ? ORDER BY revid DESC LIMIT ?"
                    (list page-id limit))))
 
-(defun wikipedia-db-get-revision-by-revid (revid)
-  "Get revision record by REVID.
-Returns (ID PAGE_ID REVID PARENTID USER TIMESTAMP COMMENT SIZE TITLE)
-or nil."
+(defun wikipedia-db-get-revision-by-revid (revid page-id)
+  "Get the revision record for REVID belonging to PAGE-ID.
+Revision IDs are only unique within one wiki, so PAGE-ID is required
+to select the right row.  Returns (ID PAGE_ID REVID PARENTID USER
+TIMESTAMP COMMENT SIZE TITLE) or nil."
+  (unless page-id
+    (error "Revision lookup requires a page ID"))
   (let ((db (wikipedia-db--ensure-connection)))
     (car (sqlite-select db
                         "SELECT r.id, r.page_id, r.revid, r.parentid, r.user, r.timestamp, r.comment, r.size, p.title
-                         FROM revisions r JOIN pages p ON r.page_id = p.id WHERE r.revid = ?"
-                        (list revid)))))
+                         FROM revisions r JOIN pages p ON r.page_id = p.id
+                         WHERE r.revid = ? AND r.page_id = ?"
+                        (list revid page-id)))))
 
 (defun wikipedia-db-insert-content (revision-id content)
   "Insert CONTENT for REVISION-ID.
@@ -212,8 +241,9 @@ Returns (ID REVID PARENTID USER TIMESTAMP COMMENT SIZE) or nil."
 
 ;;;; AI review scores
 
-(defun wikipedia-db-set-ai-score (title score reason &optional old-revid revid site)
-  "Store AI review SCORE and REASON for page TITLE."
+(defun wikipedia-db-set-ai-score (title site score reason &optional old-revid revid)
+  "Store AI review SCORE and REASON for page TITLE on SITE.
+OLD-REVID and REVID record the revision range that was scored."
   (let* ((db (wikipedia-db--ensure-connection))
          (page-id (wikipedia-db-insert-page title site)))
     (sqlite-execute db
@@ -223,11 +253,11 @@ Returns (ID REVID PARENTID USER TIMESTAMP COMMENT SIZE) or nil."
                     (list page-id score reason old-revid revid
                           (time-convert nil 'integer)))))
 
-(defun wikipedia-db-get-ai-scores (&optional site)
+(defun wikipedia-db-get-ai-scores (site)
   "Get all AI review scores for SITE.
 Returns a list of (TITLE SCORE REASON OLD_REVID REVID) lists."
-  (let ((db (wikipedia-db--ensure-connection))
-        (site (or site wikipedia-db-default-site)))
+  (wikipedia-db--check-site site)
+  (let ((db (wikipedia-db--ensure-connection)))
     (sqlite-select db
                    "SELECT p.title, a.score, a.reason, a.old_revid, a.revid
                     FROM ai_scores a
@@ -235,10 +265,10 @@ Returns a list of (TITLE SCORE REASON OLD_REVID REVID) lists."
                     WHERE p.site = ?"
                    (list site))))
 
-(defun wikipedia-db-clear-ai-scores (&optional site)
+(defun wikipedia-db-clear-ai-scores (site)
   "Clear all AI review scores for SITE."
-  (let ((db (wikipedia-db--ensure-connection))
-        (site (or site wikipedia-db-default-site)))
+  (wikipedia-db--check-site site)
+  (let ((db (wikipedia-db--ensure-connection)))
     (sqlite-execute db
                     "DELETE FROM ai_scores WHERE page_id IN
                      (SELECT id FROM pages WHERE site = ?)"

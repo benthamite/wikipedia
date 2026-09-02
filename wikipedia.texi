@@ -45,7 +45,7 @@ User options
 * Local database::
 * Synchronization::
 * AI configuration::
-* Wiki link completion: Wiki link completion (1). 
+* Title completion: Title completion (1). 
 
 Commands
 
@@ -60,7 +60,7 @@ Commands
 * Synchronization and local mirror::
 * Diff follow mode::
 * AI commands::
-* Wiki link completion::
+* Title completion::
 * Transient menu::
 
 Watchlist
@@ -170,8 +170,9 @@ templates, produce edit summaries from diffs, and score watchlist
 changes by review priority (@ref{AI commands}).
 
 @item
-@strong{Wiki link completion}: get title suggestions from the MediaWiki API
-as you type inside @samp{[[...]]} links (@ref{Wiki link completion}).
+@strong{Title completion}: get title suggestions from the MediaWiki API as
+you type, both in minibuffer page-title prompts and inside @samp{[[...]]}
+links (@ref{Title completion}).
 @end itemize
 
 All commands are accessible through a unified transient menu
@@ -189,7 +190,7 @@ The development repository is on @uref{https://github.com/benthamite/wikipedia, 
 * Local database::
 * Synchronization::
 * AI configuration::
-* Wiki link completion: Wiki link completion (1). 
+* Title completion: Title completion (1). 
 @end menu
 
 @node Diff display
@@ -221,8 +222,15 @@ diff follow mode.
 The user option @code{wikipedia-draft-directory} specifies the directory
 where local drafts are stored.  Each draft is saved as a @samp{.wiki} file
 named after the page title, using a byte-level encoding scheme for
-filesystem safety.  The default value is @samp{wikipedia-drafts/} inside
-@code{user-emacs-directory}.
+filesystem safety, inside a subdirectory named after the page's site
+(for example @samp{en.wikipedia.org/}).  The same title on two wikis
+therefore has two separate drafts.  The default value is
+@samp{wikipedia-drafts/} inside @code{user-emacs-directory}.
+
+Drafts saved by earlier versions directly under the directory are
+moved into the active site's subdirectory the first time drafts are
+listed or saved with a session open; a legacy draft whose title already
+has a draft for that site is left in place and reported.
 
 Change this if you want drafts stored in a different location, for
 example a directory that is synchronized across machines.
@@ -346,13 +354,14 @@ signaling an error while a review is already running.
 The user option @code{wikipedia-ai-review-verbose} controls whether
 per-entry progress messages are shown during scoring.
 
-@node Wiki link completion (1)
-@section Wiki link completion
+@node Title completion (1)
+@section Title completion
 
 @vindex wikipedia-completion-limit
 The user option @code{wikipedia-completion-limit} controls the maximum number
-of title candidates fetched from the MediaWiki API for each completion
-request.  The default value is @code{15}.  Increase this if you find that the
+of title candidates fetched by each of the two API queries (prefix
+search and title search) made for a completion request, so up to twice
+this many candidates may be offered.  The default value is @code{15}.  Increase this if you find that the
 desired page frequently does not appear among the suggestions; decrease
 it if API latency is a concern on slow connections.
 
@@ -371,7 +380,7 @@ it if API latency is a concern on slow connections.
 * Synchronization and local mirror::
 * Diff follow mode::
 * AI commands::
-* Wiki link completion::
+* Title completion::
 * Transient menu::
 @end menu
 
@@ -395,7 +404,10 @@ will prompt you to select a site if no session is active.
 The command @code{wikipedia-open} opens a Wikipedia page for editing in a
 @samp{mediawiki-mode} buffer.  When called interactively, it prompts for the
 page title, defaulting to the title at point if available (for example,
-when invoked from a watchlist or history buffer).
+when invoked from a watchlist or history buffer).  The prompt offers
+completion from the MediaWiki API as you type (@ref{Title completion, , Title
+completion}), so a few characters are usually enough to select the
+page; input that matches no candidate is still accepted.
 
 The command @code{wikipedia-publish} saves the current buffer's content back
 to the wiki.  It prompts for an edit summary in the minibuffer.  When
@@ -421,7 +433,7 @@ source.  The command is also available from the transient menu
 The minor mode @code{wikipedia-edit-mode} provides additional keybindings and
 completion when editing a wiki page.  It displays @samp{WP} in the mode line
 lighter, registers @code{wikipedia-completion-at-point} for wiki link
-completion (@ref{Wiki link completion}), and adds
+completion (@ref{Title completion}), and adds
 the following bindings:
 
 @multitable {aaaaaaaaa} {aaaaaaaaaaaaaaaaaaaaaaaa} {aaaaaaaaaaaaaaaaaaaaaaaa}
@@ -482,14 +494,16 @@ publishing them to the wiki.  Each draft is a @samp{.wiki} file stored in
 @code{wikipedia-draft-directory} (@ref{Draft storage}).
 
 The command @code{wikipedia-draft-save} saves the current buffer's content as
-a local draft.  It requires the buffer to have a page title set (as is
-the case when editing a page opened via @code{wikipedia-open}).  Saving a
-draft for the same page overwrites the previous draft.
+a local draft for the active site.  It requires the buffer to have a
+page title set (as is the case when editing a page opened via
+@code{wikipedia-open}).  Saving a draft for the same page on the same site
+overwrites the previous draft.
 
 The command @code{wikipedia-draft-open} prompts you to select a draft from
-the list of saved drafts, then opens it in a @samp{mediawiki-mode} buffer
-with @code{wikipedia-edit-mode} enabled.  From there, you can continue
-editing and eventually publish with @code{wikipedia-publish}.
+the list of saved drafts across all sites, shown as @samp{Title (site)},
+then opens it in a @samp{mediawiki-mode} buffer with @code{wikipedia-edit-mode}
+enabled and the buffer pointed at the draft's site.  From there, you
+can continue editing and eventually publish with @code{wikipedia-publish}.
 
 The command @code{wikipedia-draft-delete} prompts for a draft to delete, with
 a confirmation prompt before removing the file.
@@ -566,8 +580,11 @@ page in an external browser.
 @findex wikipedia-watchlist-mark-all-read
 Unread entries are displayed in bold (using the @code{wikipedia-watchlist-unread}
 face).  Opening a page or viewing its diff marks it as read, both
-locally and on the server.  The command @code{wikipedia-watchlist-mark-all-read}
-(@samp{m} or @samp{!}) marks every entry as read.
+locally and on the server.  The entry is redrawn as read immediately;
+if the server rejects the request, the local state is rolled back and
+the entry shows as unread again.  The command
+@code{wikipedia-watchlist-mark-all-read} (@samp{m} or @samp{!}) marks every entry as
+read, with the same rollback on failure.
 
 @node Managing watched pages
 @subsection Managing watched pages
@@ -918,8 +935,9 @@ a unified view.
 @findex wikipedia-xtools-page-stats
 @findex wikipedia-xtools-top-editors
 The command @code{wikipedia-xtools-page-stats} displays statistics for a
-page, including revision count, number of editors, minor edit count,
-average edit size, page size, creation date, and top editors.
+page, including revision count, number of editors, anonymous and minor
+edit counts, watchers, recent pageviews, creation date and creator,
+last modification date, and the article's assessment.
 
 The command @code{wikipedia-xtools-top-editors} displays a detailed list of
 the top editors for a page, showing each editor's edit count, minor edit
@@ -945,22 +963,31 @@ and faster access to frequently visited pages.
 @findex wikipedia-sync-page
 @findex wikipedia-sync-watchlist
 @findex wikipedia-sync-update
-The command @code{wikipedia-sync-page} synchronizes a single page to the
-local database.  It downloads revision metadata (up to
-@code{wikipedia-sync-revision-limit} revisions) and, if
+The command @code{wikipedia-sync-page} synchronizes a single page from the
+active site to the local database.  It downloads revision metadata (up
+to @code{wikipedia-sync-revision-limit} revisions) and, if
 @code{wikipedia-sync-fetch-content} is non-nil, the full wikitext of the most
-recent revision.
+recent revision.  If the content cannot be fetched, the command signals
+an error and the page is not marked as synchronized.
+
+Database records are keyed by page title and site (the host of the
+site's URL, such as @samp{en.wikipedia.org}), so the same title on two wikis
+never shares revisions or scores.
 
 The command @code{wikipedia-sync-watchlist} performs a bulk synchronization of
-all pages from your watchlist.  It first fetches the watchlist, marks
-each page as watched in the database, and then synchronizes each page
-individually with a brief delay between requests to avoid overloading
-the server.  Pages that fail to synchronize are reported in a summary
-message without aborting the remaining pages.
+all pages on the active site's watchlist.  It first fetches the
+complete list of watched pages from the API's raw watchlist (following
+continuation, so it is not limited to recent edits or to 500 entries),
+reconciles the
+database's watched flags against it so that pages you no longer watch
+are unmarked, and then synchronizes each page individually with a
+brief delay between requests to avoid overloading the server.  Pages
+that fail to synchronize are reported in a summary message without
+aborting the remaining pages.
 
 The command @code{wikipedia-sync-update} re-synchronizes all pages already
-marked as watched in the local database.  Use this for routine updates
-after the initial @code{wikipedia-sync-watchlist} import.
+marked as watched for the active site in the local database.  Use this
+for routine updates after the initial @code{wikipedia-sync-watchlist} import.
 
 @node Browsing the local mirror
 @subsection Browsing the local mirror
@@ -972,12 +999,14 @@ after the initial @code{wikipedia-sync-watchlist} import.
 @findex wikipedia-mirror-sync-page
 @findex wikipedia-mirror-sync-all
 The command @code{wikipedia-mirror} opens a buffer listing all pages stored in
-the local database, showing each page's title, revision count, last sync
-time, and watched status.
+the local database from every site, showing each page's title, site,
+revision count, last sync time, and watched status.
 
 From the mirror browser, you can open a page for online editing (@samp{RET},
 @samp{o}), view its local revision history (@samp{h}), synchronize a single page
-(@samp{s}), or synchronize all watched pages (@samp{S}).
+(@samp{s}), or synchronize all pages watched on the active site (@samp{S}).
+Opening or synchronizing a page targets the page's own site, logging in
+to it first if a different site is active.
 
 @multitable {aaaaa} {aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa} {aaaaaaaaaaaaaaaaaaaaaaaaaaaa}
 @headitem Key
@@ -1069,8 +1098,10 @@ display in an adjacent window.  If both revisions are already in the
 cache (populated by the watchlist's background prefetching), the diff
 appears instantly.  Otherwise, the revisions are fetched asynchronously
 and the diff is displayed when both arrive, with a ``Loading diff@dots{}''
-placeholder in the meantime.  Revision fetches respect Wikimedia
-rate-limit responses by retrying after the requested delay.
+placeholder in the meantime.  If either revision cannot be fetched,
+the placeholder is replaced by an explicit failure message.  Revision
+fetches respect Wikimedia rate-limit responses by retrying after the
+requested delay.
 
 Diff follow mode requires @code{wikipedia-diff-function} to be set to
 @code{unified} (@ref{Diff display}).  Attempting
@@ -1169,15 +1200,42 @@ In the watchlist buffer:
 High scores (>=0.7) are highlighted with a warning face; low scores
 (<=0.3) are dimmed.
 
-@node Wiki link completion
-@section Wiki link completion
+@node Title completion
+@section Title completion
+
+Page titles can be completed from the MediaWiki API in two places: the
+minibuffer prompts of commands that take a page title, and @samp{[[...]]}
+wiki links while editing a page.
+
+Candidates come from two queries whose results are merged: a prefix
+search, which handles partially typed words (@samp{Paul Ehr} offers @samp{Paul
+Ehrlich}), and a title search, which finds pages whose title contains
+a word beginning with each typed word, in any position (@samp{Ehrlich}
+offers @samp{Paul R. Ehrlich}, and so do @samp{Paul Ehrlich} and @samp{Ehrlich pau}).  Prefix matches are listed first, then
+title-search matches, each in the API's relevance order.  Only titles
+containing every typed word (anywhere, ignoring case) are offered: the
+API's prefix search is fuzzy and also returns near misses such as
+@samp{Erich Paulun} for @samp{Ehrlich Paul}, which are dropped.  Candidates are
+not narrowed to those starting with the typed text, so they behave the
+same under any completion style.
+
+Every command that prompts for a page title (@code{wikipedia-open},
+@code{wikipedia-browse}, @code{wikipedia-history}, @code{wikipedia-sync-page},
+@code{wikipedia-watchlist-watch}, @code{wikipedia-watchlist-unwatch},
+@code{wikipedia-xtools-page-stats}, and @code{wikipedia-xtools-top-editors})
+reads it with @code{completing-read}.  Candidates matching the text typed so
+far are fetched from the API, so the title need not be typed in full,
+and the completion UI you normally use (the default minibuffer,
+@samp{vertico}, @samp{ivy}, and so on) applies.  Matching ignores case, so
+@samp{iphon} offers @samp{iPhone}.  A match is not required: any title can still
+be entered verbatim, and the title at point remains the default.
 
 @findex wikipedia-completion-at-point
 When @code{wikipedia-edit-mode} is active (@ref{Page editing}),
 typing inside a @samp{[[...]]} wiki link triggers completion via
-@code{wikipedia-completion-at-point}.  The function queries the MediaWiki
-prefixsearch API for page titles matching what you have typed so far,
-and presents the results through the standard Emacs completion UI
+@code{wikipedia-completion-at-point}.  The function fetches page titles
+matching the link target typed so far, as described above, and
+presents the results through the standard Emacs completion UI
 (@code{completion-at-point}, typically triggered with @samp{C-M-i} or @samp{TAB}
 depending on your configuration).
 
@@ -1187,10 +1245,10 @@ you are typing the display text after the pipe (e.g., @samp{[[Foo|some
 text}), completion does not trigger, since the display text is
 free-form.
 
-Results are cached for five minutes per prefix to avoid redundant API
-calls.  The number of candidates per request is controlled by
-@code{wikipedia-completion-limit} (@ref{Wiki link completion (1), , Wiki link
-completion options}).
+In both contexts, results are cached for five minutes per input to
+avoid redundant API calls.  The number of candidates fetched by each
+query is controlled by @code{wikipedia-completion-limit}
+(@ref{Title completion (1), , Title completion options}).
 
 @node Transient menu
 @section Transient menu

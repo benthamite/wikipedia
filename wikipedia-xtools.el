@@ -10,6 +10,7 @@
 ;;; Code:
 
 (require 'json)
+(require 'seq)
 (require 'url)
 (require 'wikipedia-adapter)
 (require 'wikipedia-common)
@@ -262,21 +263,20 @@ GROUPS can be a vector or list of group names (strings or symbols)."
         (insert (propertize (format "XTools Page Statistics: %s\n" title)
                             'face 'bold))
         (insert wikipedia-xtools--divider "\n\n")
-        (wikipedia-xtools--insert-stat "Page ID" (alist-get 'page_id data))
+        (wikipedia-xtools--insert-stat "Project" (alist-get 'project data))
         (wikipedia-xtools--insert-stat "Revisions" (alist-get 'revisions data))
         (wikipedia-xtools--insert-stat "Editors" (alist-get 'editors data))
+        (wikipedia-xtools--insert-stat "Anonymous edits" (alist-get 'anon_edits data))
         (wikipedia-xtools--insert-stat "Minor edits" (alist-get 'minor_edits data))
-        (wikipedia-xtools--insert-stat "Average edit size" (alist-get 'average_edit_size data))
-        (wikipedia-xtools--insert-stat "Page size" (alist-get 'page_size data))
+        (wikipedia-xtools--insert-stat "Watchers" (alist-get 'watchers data))
+        (wikipedia-xtools--insert-stat
+         (format "Pageviews (%s days)" (or (alist-get 'pageviews_offset data) "?"))
+         (alist-get 'pageviews data))
         (wikipedia-xtools--insert-stat "Created" (alist-get 'created_at data))
-        (wikipedia-xtools--insert-stat "Created by" (alist-get 'author data))
-        (let ((top-editors (alist-get 'top_editors data)))
-          (when top-editors
-            (insert "\n" (propertize "Top Editors:\n" 'face 'bold))
-            (dolist (editor top-editors)
-              (let ((name (car editor))
-                    (count (cdr editor)))
-                (insert (format "  %-25s %s edits\n" name count))))))
+        (wikipedia-xtools--insert-stat "Created by" (alist-get 'creator data))
+        (wikipedia-xtools--insert-stat "Last modified" (alist-get 'modified_at data))
+        (wikipedia-xtools--insert-stat "Assessment"
+                                       (alist-get 'value (alist-get 'assessment data)))
         (goto-char (point-min)))
       (special-mode))
     (pop-to-buffer buf)))
@@ -305,25 +305,39 @@ GROUPS can be a vector or list of group names (strings or symbols)."
         (insert (propertize (format "Top Editors: %s\n" title)
                             'face 'bold))
         (insert wikipedia-xtools--divider "\n\n")
-        (if editors
-            (dolist (editor editors)
-              (let ((name (alist-get 'username editor))
-                    (count (alist-get 'count editor))
-                    (minor (alist-get 'minor editor))
-                    (first (alist-get 'first_edit editor))
-                    (last (alist-get 'last_edit editor)))
-                (insert (format "%-25s %5d edits" (or name "?") (or count 0)))
-                (when minor
-                  (insert (format " (%d minor)" minor)))
-                (insert "\n")
-                (when (or first last)
-                  (insert (format "  %s - %s\n"
-                                  (or first "?")
-                                  (or last "?"))))))
-          (insert "No editor data available.\n"))
+        (if (seq-empty-p editors)
+            (insert "No editor data available.\n")
+          ;; `json-read' returns arrays as vectors, so iterate with
+          ;; a sequence-aware loop.
+          (seq-doseq (editor editors)
+            (wikipedia-xtools--insert-top-editor editor)))
         (goto-char (point-min)))
       (special-mode))
     (pop-to-buffer buf)))
+
+(defun wikipedia-xtools--insert-top-editor (editor)
+  "Insert one EDITOR entry from the XTools top_editors API.
+EDITOR is an alist with username, count, minor, and the nested
+first_edit and latest_edit objects, each carrying a timestamp."
+  (let ((name (alist-get 'username editor))
+        (count (alist-get 'count editor))
+        (minor (alist-get 'minor editor))
+        (first (wikipedia-xtools--edit-timestamp (alist-get 'first_edit editor)))
+        (latest (wikipedia-xtools--edit-timestamp (alist-get 'latest_edit editor))))
+    (insert (format "%-25s %5d edits" (or name "?") (or count 0)))
+    (when (and minor (> minor 0))
+      (insert (format " (%d minor)" minor)))
+    (insert "\n")
+    (when (or first latest)
+      (insert (format "  %s - %s\n"
+                      (or first "?")
+                      (or latest "?"))))))
+
+(defun wikipedia-xtools--edit-timestamp (edit)
+  "Return the formatted timestamp of EDIT, an XTools edit object, or nil.
+EDIT is an alist with id and timestamp fields."
+  (when-let* ((timestamp (and (consp edit) (alist-get 'timestamp edit))))
+    (wikipedia-xtools--format-timestamp timestamp)))
 
 (provide 'wikipedia-xtools)
 

@@ -19,11 +19,7 @@
 
 (defun wikipedia--get-site-url ()
   "Return the base URL for the current wiki site."
-  (let* ((site (wp--get-site))
-         (site-info (cdr (assoc site mediawiki-site-alist))))
-    (or (plist-get site-info :url)
-        (car site-info)
-        (error "Cannot determine URL for site %s" site))))
+  (wp--site-url (wp--get-site)))
 
 (defun wikipedia--page-url (title)
   "Return the URL for page TITLE."
@@ -49,14 +45,16 @@
 
 (defun wikipedia--extract-title-from-url (url)
   "Extract the MediaWiki article title from URL.
-Handle both /wiki/Title and ?title=Title URL formats.
-Return nil if no title can be extracted."
+Handle both /wiki/Title and ?title=Title URL formats.  In the query
+string form, \"+\" is form encoding for a space, so it is decoded
+before percent-decoding; in the path form a literal \"+\" is part of
+the title.  Return nil if no title can be extracted."
   (when (stringp url)
     (let ((raw (cond
                 ((string-match "/wiki/\\([^#?]+\\)" url)
                  (match-string 1 url))
                 ((string-match "[?&]title=\\([^&#]+\\)" url)
-                 (match-string 1 url)))))
+                 (string-replace "+" " " (match-string 1 url))))))
       (when raw
         (replace-regexp-in-string "_" " " (url-unhex-string raw))))))
 

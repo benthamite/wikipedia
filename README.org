@@ -109,8 +109,15 @@ diff follow mode.
 The user option ~wikipedia-draft-directory~ specifies the directory
 where local drafts are stored.  Each draft is saved as a =.wiki= file
 named after the page title, using a byte-level encoding scheme for
-filesystem safety.  The default value is =wikipedia-drafts/= inside
-~user-emacs-directory~.
+filesystem safety, inside a subdirectory named after the page's site
+(for example =en.wikipedia.org/=).  The same title on two wikis
+therefore has two separate drafts.  The default value is
+=wikipedia-drafts/= inside ~user-emacs-directory~.
+
+Drafts saved by earlier versions directly under the directory are
+moved into the active site's subdirectory the first time drafts are
+listed or saved with a session open; a legacy draft whose title already
+has a draft for that site is left in place and reported.
 
 Change this if you want drafts stored in a different location, for
 example a directory that is synchronized across machines.
@@ -355,14 +362,16 @@ publishing them to the wiki.  Each draft is a =.wiki= file stored in
 ~wikipedia-draft-directory~ ([[#h:draft-storage-options][Draft storage]]).
 
 The command ~wikipedia-draft-save~ saves the current buffer's content as
-a local draft.  It requires the buffer to have a page title set (as is
-the case when editing a page opened via ~wikipedia-open~).  Saving a
-draft for the same page overwrites the previous draft.
+a local draft for the active site.  It requires the buffer to have a
+page title set (as is the case when editing a page opened via
+~wikipedia-open~).  Saving a draft for the same page on the same site
+overwrites the previous draft.
 
 The command ~wikipedia-draft-open~ prompts you to select a draft from
-the list of saved drafts, then opens it in a =mediawiki-mode= buffer
-with ~wikipedia-edit-mode~ enabled.  From there, you can continue
-editing and eventually publish with ~wikipedia-publish~.
+the list of saved drafts across all sites, shown as =Title (site)=,
+then opens it in a =mediawiki-mode= buffer with ~wikipedia-edit-mode~
+enabled and the buffer pointed at the draft's site.  From there, you
+can continue editing and eventually publish with ~wikipedia-publish~.
 
 The command ~wikipedia-draft-delete~ prompts for a draft to delete, with
 a confirmation prompt before removing the file.
@@ -439,8 +448,11 @@ page in an external browser.
 #+findex: wikipedia-watchlist-mark-all-read
 Unread entries are displayed in bold (using the ~wikipedia-watchlist-unread~
 face).  Opening a page or viewing its diff marks it as read, both
-locally and on the server.  The command ~wikipedia-watchlist-mark-all-read~
-(=m= or =!=) marks every entry as read.
+locally and on the server.  The entry is redrawn as read immediately;
+if the server rejects the request, the local state is rolled back and
+the entry shows as unread again.  The command
+~wikipedia-watchlist-mark-all-read~ (=m= or =!=) marks every entry as
+read, with the same rollback on failure.
 
 *** Managing watched pages
 :PROPERTIES:
@@ -679,8 +691,9 @@ a unified view.
 #+findex: wikipedia-xtools-page-stats
 #+findex: wikipedia-xtools-top-editors
 The command ~wikipedia-xtools-page-stats~ displays statistics for a
-page, including revision count, number of editors, minor edit count,
-average edit size, page size, creation date, and top editors.
+page, including revision count, number of editors, anonymous and minor
+edit counts, watchers, recent pageviews, creation date and creator,
+last modification date, and the article's assessment.
 
 The command ~wikipedia-xtools-top-editors~ displays a detailed list of
 the top editors for a page, showing each editor's edit count, minor edit
@@ -703,22 +716,31 @@ and faster access to frequently visited pages.
 #+findex: wikipedia-sync-page
 #+findex: wikipedia-sync-watchlist
 #+findex: wikipedia-sync-update
-The command ~wikipedia-sync-page~ synchronizes a single page to the
-local database.  It downloads revision metadata (up to
-~wikipedia-sync-revision-limit~ revisions) and, if
+The command ~wikipedia-sync-page~ synchronizes a single page from the
+active site to the local database.  It downloads revision metadata (up
+to ~wikipedia-sync-revision-limit~ revisions) and, if
 ~wikipedia-sync-fetch-content~ is non-nil, the full wikitext of the most
-recent revision.
+recent revision.  If the content cannot be fetched, the command signals
+an error and the page is not marked as synchronized.
+
+Database records are keyed by page title and site (the host of the
+site's URL, such as =en.wikipedia.org=), so the same title on two wikis
+never shares revisions or scores.
 
 The command ~wikipedia-sync-watchlist~ performs a bulk synchronization of
-all pages from your watchlist.  It first fetches the watchlist, marks
-each page as watched in the database, and then synchronizes each page
-individually with a brief delay between requests to avoid overloading
-the server.  Pages that fail to synchronize are reported in a summary
-message without aborting the remaining pages.
+all pages on the active site's watchlist.  It first fetches the
+complete list of watched pages from the API's raw watchlist (following
+continuation, so it is not limited to recent edits or to 500 entries),
+reconciles the
+database's watched flags against it so that pages you no longer watch
+are unmarked, and then synchronizes each page individually with a
+brief delay between requests to avoid overloading the server.  Pages
+that fail to synchronize are reported in a summary message without
+aborting the remaining pages.
 
 The command ~wikipedia-sync-update~ re-synchronizes all pages already
-marked as watched in the local database.  Use this for routine updates
-after the initial ~wikipedia-sync-watchlist~ import.
+marked as watched for the active site in the local database.  Use this
+for routine updates after the initial ~wikipedia-sync-watchlist~ import.
 
 *** Browsing the local mirror
 :PROPERTIES:
@@ -732,12 +754,14 @@ after the initial ~wikipedia-sync-watchlist~ import.
 #+findex: wikipedia-mirror-sync-page
 #+findex: wikipedia-mirror-sync-all
 The command ~wikipedia-mirror~ opens a buffer listing all pages stored in
-the local database, showing each page's title, revision count, last sync
-time, and watched status.
+the local database from every site, showing each page's title, site,
+revision count, last sync time, and watched status.
 
 From the mirror browser, you can open a page for online editing (=RET=,
 =o=), view its local revision history (=h=), synchronize a single page
-(=s=), or synchronize all watched pages (=S=).
+(=s=), or synchronize all pages watched on the active site (=S=).
+Opening or synchronizing a page targets the page's own site, logging in
+to it first if a different site is active.
 
 | Key   | Command                          | Description                   |
 |-------+----------------------------------+-------------------------------|
@@ -805,8 +829,10 @@ display in an adjacent window.  If both revisions are already in the
 cache (populated by the watchlist's background prefetching), the diff
 appears instantly.  Otherwise, the revisions are fetched asynchronously
 and the diff is displayed when both arrive, with a "Loading diff..."
-placeholder in the meantime.  Revision fetches respect Wikimedia
-rate-limit responses by retrying after the requested delay.
+placeholder in the meantime.  If either revision cannot be fetched,
+the placeholder is replaced by an explicit failure message.  Revision
+fetches respect Wikimedia rate-limit responses by retrying after the
+requested delay.
 
 Diff follow mode requires ~wikipedia-diff-function~ to be set to
 ~unified~ ([[#h:diff-display-options][Diff display]]).  Attempting

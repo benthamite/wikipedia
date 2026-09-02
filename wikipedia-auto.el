@@ -28,8 +28,10 @@
 
 (defcustom wikipedia-auto-update-interval (* 15 60)
   "Seconds between automatic watchlist updates.
-The default is 15 minutes (900 seconds)."
-  :type 'natnum
+Must be a positive integer; the default is 15 minutes (900 seconds).
+Zero is rejected when the mode starts, because `run-at-time' treats a
+zero repeat as a one-shot timer rather than a repeating one."
+  :type '(integer :tag "Seconds (positive)")
   :group 'wikipedia)
 
 (defcustom wikipedia-auto-update-notify t
@@ -113,7 +115,11 @@ eliminating the wait after a manual refresh."
     (wikipedia-auto-update--stop)))
 
 (defun wikipedia-auto-update--start ()
-  "Start the auto-update timer."
+  "Start the auto-update timer.
+Signals a `user-error' unless `wikipedia-auto-update-interval' is a
+positive integer, since any other value would not produce a repeating
+timer."
+  (wikipedia-auto-update--check-interval wikipedia-auto-update-interval)
   (wikipedia-auto-update--stop)
   (setq wikipedia-auto-update--timer
         (run-at-time wikipedia-auto-update-interval
@@ -122,6 +128,12 @@ eliminating the wait after a manual refresh."
   (message "wikipedia-auto-update: updates every %s"
            (wikipedia-auto-update--format-interval
             wikipedia-auto-update-interval)))
+
+(defun wikipedia-auto-update--check-interval (interval)
+  "Signal a `user-error' unless INTERVAL is a positive integer."
+  (unless (and (integerp interval) (> interval 0))
+    (user-error "`wikipedia-auto-update-interval' must be a positive integer, got %S"
+                interval)))
 
 (defun wikipedia-auto-update--stop ()
   "Stop the auto-update timer."

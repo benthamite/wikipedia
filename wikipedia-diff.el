@@ -148,12 +148,14 @@ SOURCE-WINDOW is preserved for display."
                 (when (zerop pending)
                   (setq from-content (or from-content (wikipedia--cache-get from-rev)))
                   (setq to-content (or to-content (wikipedia--cache-get to-rev)))
-                  (when (and from-content to-content
-                             (buffer-live-p source-buffer)
+                  (when (and (buffer-live-p source-buffer)
                              (with-current-buffer source-buffer
                                (eq expected-revid wikipedia-diff-follow--last-revid)))
-                    (wikipedia-diff-follow--render-diff
-                     from-content to-content from-rev to-rev title source-window)))))
+                    (if (and from-content to-content)
+                        (wikipedia-diff-follow--render-diff
+                         from-content to-content from-rev to-rev title source-window)
+                      (wikipedia-diff-follow--show-failed
+                       title from-rev to-rev source-window))))))
       (if from-content
           (maybe-render)
         (wikipedia--fetch-revision-async
@@ -182,6 +184,22 @@ SOURCE-WINDOW is preserved for display."
                                                           source-window message)
   "Show MESSAGE in the follow diff buffer for TITLE, FROM-REV, and TO-REV.
 SOURCE-WINDOW is preserved for display."
+  (wikipedia-diff-follow--show-message title from-rev to-rev source-window
+                                       message "loading..."))
+
+(defun wikipedia-diff-follow--show-failed (title from-rev to-rev source-window)
+  "Show a failure state in the follow diff buffer for TITLE.
+FROM-REV and TO-REV identify the revisions that could not be fetched.
+SOURCE-WINDOW is preserved for display."
+  (wikipedia-diff-follow--show-message
+   title from-rev to-rev source-window
+   "Could not fetch revisions for diff." "failed"))
+
+(defun wikipedia-diff-follow--show-message (title from-rev to-rev
+                                                  source-window message state)
+  "Show MESSAGE in the follow diff buffer for TITLE, FROM-REV, and TO-REV.
+STATE is shown in the header line.  SOURCE-WINDOW is preserved for
+display."
   (let ((buf (get-buffer-create wikipedia-diff-follow--buffer-name)))
     (with-current-buffer buf
       (let ((inhibit-read-only t))
@@ -189,7 +207,7 @@ SOURCE-WINDOW is preserved for display."
         (insert message))
       (setq buffer-read-only t)
       (setq header-line-format
-            (format " %s: %d → %d (loading...)" title from-rev to-rev)))
+            (format " %s: %d → %d (%s)" title from-rev to-rev state)))
     (wikipedia-diff-follow--display-buffer buf source-window)))
 
 (defun wikipedia-diff-follow--render-diff (from-content to-content from-rev to-rev title source-window)

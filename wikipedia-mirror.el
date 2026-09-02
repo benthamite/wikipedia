@@ -4,7 +4,9 @@
 
 ;;; Commentary:
 
-;; Browse locally stored Wikipedia pages and revisions.
+;; Browse locally stored Wikipedia pages and revisions.  The mirror
+;; lists pages from every site in the database; each row carries its
+;; site, and every operation on a row is scoped to that site.
 
 ;;; Code:
 
@@ -13,6 +15,10 @@
 
 (declare-function wp--ensure-logged-in "wikipedia-adapter")
 (declare-function wp--open-page-buffer "wikipedia-adapter")
+(declare-function wp--active-site "wikipedia-adapter")
+(declare-function wp--canonical-site "wikipedia-adapter")
+(declare-function wp--site-name-for-canonical "wikipedia-adapter")
+(declare-function wp--login "wikipedia-adapter")
 
 (defvar wikipedia-mirror-mode-map
   (let ((map (make-sparse-keymap)))
@@ -31,6 +37,7 @@
 \\{wikipedia-mirror-mode-map}"
   (setq tabulated-list-format
         [("Title" 40 t)
+         ("Site" 18 t)
          ("Revisions" 10 t)
          ("Last Synced" 20 t)
          ("Watched" 8 t)])
@@ -52,60 +59,72 @@
   (interactive)
   (let ((db (wikipedia-db--ensure-connection)))
     (let ((pages (sqlite-select db "
-      SELECT p.id, p.title, p.last_synced, p.watched,
+      SELECT p.id, p.title, p.site, p.last_synced, p.watched,
              (SELECT COUNT(*) FROM revisions WHERE page_id = p.id) as rev_count
-      FROM pages p ORDER BY p.title")))
+      FROM pages p ORDER BY p.site, p.title")))
       (setq tabulated-list-entries
             (mapcar #'wikipedia-mirror--format-entry pages))
       (tabulated-list-print t))))
 
 (defun wikipedia-mirror--format-entry (row)
   "Format ROW as a tabulated list entry.
-ROW columns: id, title, last_synced, watched, rev_count."
-  (pcase-let ((`(,id ,title ,last-synced ,watched ,rev-count) row))
-    (list id
+ROW columns: id, title, site, last_synced, watched, rev_count.  The
+entry ID is (PAGE-ID TITLE SITE) so that commands on the row know
+which site the page belongs to."
+  (pcase-let ((`(,id ,title ,site ,last-synced ,watched ,rev-count) row))
+    (list (list id title site)
           (vector
            title
+           site
            (number-to-string (or rev-count 0))
            (if last-synced
                (format-time-string "%Y-%m-%d %H:%M" last-synced)
              "Never")
            (if (eql watched 1) "Yes" "No")))))
 
-(defun wikipedia-mirror--page-id-at-point ()
-  "Get page ID at point."
+(defun wikipedia-mirror--page-at-point ()
+  "Return (PAGE-ID TITLE SITE) for the row at point, or nil."
   (tabulated-list-get-id))
 
-(defun wikipedia-mirror--title-at-point ()
-  "Get title of page at point."
-  (let ((entry (tabulated-list-get-entry)))
-    (when entry (aref entry 0))))
+(defun wikipedia-mirror--ensure-site (site)
+  "Make SITE the active wiki session, logging in to it if needed.
+SITE is a canonical identifier such as \"en.wikipedia.org\"."
+  (unless (and (wp--active-site)
+               (equal (wp--canonical-site) site))
+    (let ((name (wp--site-name-for-canonical site)))
+      (unless name
+        (user-error "No entry in `mediawiki-site-alist' for %s" site))
+      (wp--login name))))
 
 (defun wikipedia-mirror-open-page ()
-  "Open the page at point for editing online."
+  "Open the page at point for editing online, on the page's own site."
   (interactive)
-  (when-let ((title (wikipedia-mirror--title-at-point)))
-    (wp--ensure-logged-in)
-    (wp--open-page-buffer title)))
+  (pcase-let ((`(,_id ,title ,site) (wikipedia-mirror--page-at-point)))
+    (when title
+      (wikipedia-mirror--ensure-site site)
+      (wp--open-page-buffer title))))
 
 (defun wikipedia-mirror-show-history ()
   "Show local history for page at point."
   (interactive)
-  (when-let ((title (wikipedia-mirror--title-at-point)))
-    (wikipedia-mirror-history title)))
+  (pcase-let ((`(,_id ,title ,site) (wikipedia-mirror--page-at-point)))
+    (when title
+      (wikipedia-mirror-history title site))))
 
 (declare-function wikipedia-sync-page "wikipedia-sync")
 (defun wikipedia-mirror-sync-page ()
-  "Sync the page at point."
+  "Sync the page at point from the page's own site."
   (interactive)
-  (when-let ((title (wikipedia-mirror--title-at-point)))
-    (require 'wikipedia-sync)
-    (wikipedia-sync-page title)
-    (wikipedia-mirror-refresh)))
+  (pcase-let ((`(,_id ,title ,site) (wikipedia-mirror--page-at-point)))
+    (when title
+      (require 'wikipedia-sync)
+      (wikipedia-mirror--ensure-site site)
+      (wikipedia-sync-page title)
+      (wikipedia-mirror-refresh))))
 
 (declare-function wikipedia-sync-update "wikipedia-sync")
 (defun wikipedia-mirror-sync-all ()
-  "Sync all watched pages."
+  "Sync all pages marked watched for the active site."
   (interactive)
   (require 'wikipedia-sync)
   (wikipedia-sync-update)
@@ -129,6 +148,9 @@ ROW columns: id, title, last_synced, watched, rev_count."
 (defvar-local wikipedia-mirror-history--page-title nil
   "Page title for current history buffer.")
 
+(defvar-local wikipedia-mirror-history--site nil
+  "Canonical site of the page in the current history buffer.")
+
 (define-derived-mode wikipedia-mirror-history-mode tabulated-list-mode "WP-LocalHist"
   "Major mode for browsing local revision history.
 \\{wikipedia-mirror-history-mode-map}"
@@ -141,17 +163,20 @@ ROW columns: id, title, last_synced, watched, rev_count."
   (setq tabulated-list-sort-key nil)
   (tabulated-list-init-header))
 
-(defun wikipedia-mirror-history (title)
-  "Show local history for TITLE."
-  (let* ((page (wikipedia-db-get-page title))
+(defun wikipedia-mirror-history (title site)
+  "Show local history for TITLE on SITE.
+SITE is a canonical identifier such as \"en.wikipedia.org\"."
+  (let* ((page (wikipedia-db-get-page title site))
          (page-id (car page)))
     (unless page-id
-      (user-error "Page '%s' not in local database" title))
-    (let ((buf (get-buffer-create (format "*WP Local History: %s*" title))))
+      (user-error "Page '%s' (%s) not in local database" title site))
+    (let ((buf (get-buffer-create
+                (format "*WP Local History: %s (%s)*" title site))))
       (with-current-buffer buf
         (wikipedia-mirror-history-mode)
         (setq wikipedia-mirror-history--page-id page-id)
         (setq wikipedia-mirror-history--page-title title)
+        (setq wikipedia-mirror-history--site site)
         (wikipedia-mirror-history-refresh))
       (pop-to-buffer buf))))
 
@@ -206,15 +231,18 @@ id, revid, parentid, user, timestamp, comment, size."
   (interactive)
   (let* ((row-id (wikipedia-mirror-history--row-id-at-point))
          (revid (wikipedia-mirror-history--revid-at-point))
+         (page-id wikipedia-mirror-history--page-id)
          (new-content (wikipedia-db-get-content row-id)))
     (unless new-content
       (user-error "No content stored for revision %d" revid))
     ;; rev-data columns from `wikipedia-db-get-revision-by-revid':
     ;; id, page_id, revid, parentid, user, timestamp, comment, size, title
-    (pcase-let ((`(,_id ,_page-id ,_revid ,parentid . ,_) (wikipedia-db-get-revision-by-revid revid)))
+    (pcase-let ((`(,_id ,_page-id ,_revid ,parentid . ,_)
+                 (wikipedia-db-get-revision-by-revid revid page-id)))
       (unless parentid
         (user-error "This is the first revision (no parent)"))
-      (pcase-let ((`(,parent-row-id . ,_) (wikipedia-db-get-revision-by-revid parentid)))
+      (pcase-let ((`(,parent-row-id . ,_)
+                   (wikipedia-db-get-revision-by-revid parentid page-id)))
         (let ((old-content (wikipedia-db-get-content parent-row-id)))
           (unless old-content
             (user-error "No content stored for parent revision %d" parentid))

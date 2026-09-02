@@ -9,6 +9,13 @@
 ;; in wikipedia-db.el: the in-memory cache serves the diff-follow mode
 ;; and prefetch pipeline where low-latency access is needed, while the
 ;; database provides long-term storage for synced pages.
+;;
+;; Revision IDs are only unique within one wiki, so every table in this
+;; module is keyed by (SITE . REVID), where SITE is the canonical site
+;; identifier returned by `wp--canonical-site'.  Callers pass a bare
+;; revision ID and the key is derived from the active site; an in-flight
+;; fetch captures its site so that retries after a site switch still
+;; target the wiki the request was made against.
 
 ;;; Code:
 
@@ -18,43 +25,51 @@
 
 ;;;; Revision content cache
 
-(defvar wikipedia--revision-cache (make-hash-table :test 'eql)
-  "Cache of revision content, keyed by revision ID.")
+(defvar wikipedia--revision-cache (make-hash-table :test 'equal)
+  "Cache of revision content, keyed by (SITE . REVID).")
 
 (defvar wikipedia--revision-cache-keys nil
-  "List of revision IDs in cache, newest first (oldest evicted first).")
+  "List of cache keys in cache, newest first (oldest evicted first).")
 
 (defvar wikipedia--revision-cache-max-size 200
   "Maximum number of revisions to keep in the cache.
 200 keeps memory reasonable (~10 MB at ~50 KB per revision) while
 covering typical watchlist + prefetch working sets.")
 
-(defvar wikipedia--prefetch-in-flight (make-hash-table :test 'eql)
-  "Revision IDs currently being fetched.")
+(defvar wikipedia--prefetch-in-flight (make-hash-table :test 'equal)
+  "Cache keys of revisions currently being fetched.")
 
-(defvar wikipedia--prefetch-pending-callbacks (make-hash-table :test 'eql)
+(defvar wikipedia--prefetch-pending-callbacks (make-hash-table :test 'equal)
   "Callbacks waiting for in-flight revision fetches.
-Maps revision ID to a list of callbacks to invoke when the fetch
+Maps a cache key to a list of callbacks to invoke when the fetch
 completes.  This allows multiple callers (e.g. prefetch and AI review)
 to request the same revision concurrently without dropping callbacks.")
 
-(defvar wikipedia--prefetch-pending-status-callbacks (make-hash-table :test 'eql)
+(defvar wikipedia--prefetch-pending-status-callbacks (make-hash-table :test 'equal)
   "Status callbacks waiting for in-flight revision fetch updates.
-Maps revision ID to a list of callbacks to invoke with fetch status
+Maps a cache key to a list of callbacks to invoke with fetch status
 plists, such as rate-limit retry notifications.")
 
-(defun wikipedia--cache-get (revid)
-  "Get cached content for REVID, or nil if not cached."
-  (gethash revid wikipedia--revision-cache))
+(defun wikipedia--cache-key (site revid)
+  "Return the cache key for REVID on SITE."
+  (cons site revid))
 
-(defun wikipedia--cache-put (revid content)
-  "Store CONTENT in cache for REVID, evicting old entries if needed."
-  (unless (gethash revid wikipedia--revision-cache)
-    (push revid wikipedia--revision-cache-keys)
-    (when (>= (hash-table-count wikipedia--revision-cache)
-              wikipedia--revision-cache-max-size)
-      (wikipedia--cache-evict)))
-  (puthash revid content wikipedia--revision-cache))
+(defun wikipedia--cache-get (revid &optional site)
+  "Get cached content for REVID on SITE, or nil if not cached.
+SITE defaults to the canonical identifier of the active site."
+  (gethash (wikipedia--cache-key (or site (wp--canonical-site)) revid)
+           wikipedia--revision-cache))
+
+(defun wikipedia--cache-put (revid content &optional site)
+  "Store CONTENT in cache for REVID on SITE, evicting old entries if needed.
+SITE defaults to the canonical identifier of the active site."
+  (let ((key (wikipedia--cache-key (or site (wp--canonical-site)) revid)))
+    (unless (gethash key wikipedia--revision-cache)
+      (push key wikipedia--revision-cache-keys)
+      (when (>= (hash-table-count wikipedia--revision-cache)
+                wikipedia--revision-cache-max-size)
+        (wikipedia--cache-evict)))
+    (puthash key content wikipedia--revision-cache)))
 
 (defun wikipedia--cache-evict ()
   "Evict oldest entries from the revision cache.
@@ -78,7 +93,8 @@ Shrinks to half capacity to amortize eviction cost."
 ;;;; Async prefetching
 
 (defun wikipedia--build-revision-api-url (site title revid)
-  "Build API URL for fetching revision REVID of TITLE from SITE."
+  "Build API URL for fetching revision REVID of TITLE from SITE.
+SITE is a `mediawiki-site-alist' name."
   (let ((api-url (mediawiki-make-api-url site)))
     (format "%s?%s" api-url
             (url-build-query-string
@@ -114,77 +130,85 @@ Returns the wikitext content or nil."
   "Maximum retries for rate-limited async revision fetches.")
 
 (defun wikipedia--fetch-revision-async (title revid &optional callback status-callback)
-  "Fetch revision REVID for TITLE asynchronously.
+  "Fetch revision REVID for TITLE from the active site asynchronously.
 CALLBACK is called with the content when done (optional).
 STATUS-CALLBACK is called with status plists for intermediate
 fetch-state updates.
 The content is always stored in the cache.  If the revision is
 already cached, CALLBACK fires immediately.  If a fetch is already
-in-flight, CALLBACK is queued and fires when that fetch completes."
+in-flight, CALLBACK is queued and fires when that fetch completes.
+The active site is captured when the fetch starts, so a later site
+switch does not redirect retries or callbacks."
   (when revid
-    (let ((cached (wikipedia--cache-get revid)))
+    (let* ((site (wp--get-site))
+           (key (wikipedia--cache-key (wp--canonical-site site) revid))
+           (cached (gethash key wikipedia--revision-cache)))
       (cond
        ;; Already cached — fire callback immediately.
        (cached
         (when callback (funcall callback cached)))
        ;; Already in-flight — register callback for when it completes.
-       ((gethash revid wikipedia--prefetch-in-flight)
-        (when callback
-          (wikipedia--queue-revision-callback
-           revid callback wikipedia--prefetch-pending-callbacks))
-        (when status-callback
-          (wikipedia--queue-revision-callback
-           revid status-callback wikipedia--prefetch-pending-status-callbacks)))
+       ((gethash key wikipedia--prefetch-in-flight)
+        (wikipedia--queue-revision-callbacks key callback status-callback))
        ;; New fetch.
        (t
-        (puthash revid t wikipedia--prefetch-in-flight)
-        (when callback
-          (wikipedia--queue-revision-callback
-           revid callback wikipedia--prefetch-pending-callbacks))
-        (when status-callback
-          (wikipedia--queue-revision-callback
-           revid status-callback wikipedia--prefetch-pending-status-callbacks))
-        (wikipedia--fetch-revision-start title revid 0))))))
+        (puthash key t wikipedia--prefetch-in-flight)
+        (wikipedia--queue-revision-callbacks key callback status-callback)
+        (wikipedia--fetch-revision-start site title revid 0))))))
 
-(defun wikipedia--queue-revision-callback (revid callback table)
-  "Queue CALLBACK for REVID in TABLE."
-  (puthash revid (cons callback (gethash revid table)) table))
+(defun wikipedia--queue-revision-callbacks (key callback status-callback)
+  "Queue CALLBACK and STATUS-CALLBACK for cache KEY when non-nil."
+  (when callback
+    (wikipedia--queue-revision-callback
+     key callback wikipedia--prefetch-pending-callbacks))
+  (when status-callback
+    (wikipedia--queue-revision-callback
+     key status-callback wikipedia--prefetch-pending-status-callbacks)))
 
-(defun wikipedia--fetch-revision-start (title revid attempts)
-  "Start fetching REVID for TITLE after ATTEMPTS previous attempts."
-  (puthash revid t wikipedia--prefetch-in-flight)
-  (let* ((site (wp--get-site))
-         (url (wikipedia--build-revision-api-url site title revid)))
+(defun wikipedia--queue-revision-callback (key callback table)
+  "Queue CALLBACK for cache KEY in TABLE."
+  (puthash key (cons callback (gethash key table)) table))
+
+(defun wikipedia--fetch-revision-start (site title revid attempts)
+  "Start fetching REVID for TITLE from SITE after ATTEMPTS previous attempts.
+SITE is the `mediawiki-site-alist' name captured when the fetch was
+requested."
+  (puthash (wikipedia--cache-key (wp--canonical-site site) revid)
+           t wikipedia--prefetch-in-flight)
+  (let ((url (wikipedia--build-revision-api-url site title revid)))
     (url-retrieve
      url
-     (lambda (status revid-arg title-arg attempts-arg)
+     (lambda (status site-arg title-arg revid-arg attempts-arg)
        (unwind-protect
            (wikipedia--handle-revision-fetch-response
-            status title-arg revid-arg attempts-arg)
+            status site-arg title-arg revid-arg attempts-arg)
          (when (buffer-live-p (current-buffer))
            (kill-buffer (current-buffer)))))
-     (list revid title attempts)
+     (list site title revid attempts)
      t t)))
 
-(defun wikipedia--handle-revision-fetch-response (status title revid attempts)
-  "Handle async revision fetch STATUS for TITLE and REVID.
+(defun wikipedia--handle-revision-fetch-response (status site title revid attempts)
+  "Handle async revision fetch STATUS for TITLE and REVID from SITE.
 ATTEMPTS is the number of previous attempts for this request."
   (let ((retry-delay (wikipedia--revision-fetch-retry-delay status))
+        (canonical (wp--canonical-site site))
         (content nil))
     (cond
      ((and retry-delay (< attempts wikipedia--revision-fetch-max-retries))
-      (puthash revid 'retrying wikipedia--prefetch-in-flight)
+      (puthash (wikipedia--cache-key canonical revid)
+               'retrying wikipedia--prefetch-in-flight)
       (message "wikipedia: rate limited fetching rev %d; retrying in %ds"
                revid retry-delay)
       (wikipedia--notify-revision-fetch-status
-       revid (list :event 'rate-limited
-                   :retry-delay retry-delay
-                   :attempt (1+ attempts)
-                   :max-attempts wikipedia--revision-fetch-max-retries))
+       canonical revid (list :event 'rate-limited
+                             :retry-delay retry-delay
+                             :attempt (1+ attempts)
+                             :max-attempts wikipedia--revision-fetch-max-retries))
       (run-at-time retry-delay nil #'wikipedia--fetch-revision-start
-                   title revid (1+ attempts)))
+                   site title revid (1+ attempts)))
      (t
-      (remhash revid wikipedia--prefetch-in-flight)
+      (remhash (wikipedia--cache-key canonical revid)
+               wikipedia--prefetch-in-flight)
       (unless (plist-get status :error)
         (condition-case err
             (setq content (wikipedia--parse-async-revision-response))
@@ -192,8 +216,8 @@ ATTEMPTS is the number of previous attempts for this request."
            (message "wikipedia: prefetch parse error for rev %d: %s"
                     revid (error-message-string err))))
         (when content
-          (wikipedia--cache-put revid content)))
-      (wikipedia--finish-revision-fetch revid content)))))
+          (wikipedia--cache-put revid content canonical)))
+      (wikipedia--finish-revision-fetch canonical revid content)))))
 
 (defun wikipedia--revision-fetch-retry-delay (status)
   "Return retry delay in seconds for rate-limited STATUS, or nil."
@@ -204,17 +228,32 @@ ATTEMPTS is the number of previous attempts for this request."
           (string-to-number (match-string 1))
         60))))
 
-(defun wikipedia--finish-revision-fetch (revid content)
-  "Run pending callbacks for REVID with CONTENT and clear pending state."
-  (dolist (cb (gethash revid wikipedia--prefetch-pending-callbacks))
-    (funcall cb content))
-  (remhash revid wikipedia--prefetch-pending-callbacks)
-  (remhash revid wikipedia--prefetch-pending-status-callbacks))
+(defun wikipedia--finish-revision-fetch (site revid content)
+  "Run pending callbacks for REVID on SITE with CONTENT and clear pending state.
+The pending state is cleared before any callback runs, and each
+callback runs in isolation, so one failing callback neither prevents
+the remaining waiters from running nor leaves stale callbacks queued."
+  (let* ((key (wikipedia--cache-key site revid))
+         (callbacks (gethash key wikipedia--prefetch-pending-callbacks)))
+    (remhash key wikipedia--prefetch-pending-callbacks)
+    (remhash key wikipedia--prefetch-pending-status-callbacks)
+    (dolist (cb callbacks)
+      (wikipedia--call-revision-callback cb content revid))))
 
-(defun wikipedia--notify-revision-fetch-status (revid status)
-  "Run pending status callbacks for REVID with STATUS."
-  (dolist (cb (gethash revid wikipedia--prefetch-pending-status-callbacks))
-    (funcall cb status)))
+(defun wikipedia--notify-revision-fetch-status (site revid status)
+  "Run pending status callbacks for REVID on SITE with STATUS."
+  (dolist (cb (gethash (wikipedia--cache-key site revid)
+                       wikipedia--prefetch-pending-status-callbacks))
+    (wikipedia--call-revision-callback cb status revid)))
+
+(defun wikipedia--call-revision-callback (callback argument revid)
+  "Call CALLBACK with ARGUMENT, reporting instead of propagating errors.
+REVID identifies the fetch in the error message."
+  (condition-case err
+      (funcall callback argument)
+    (error
+     (message "wikipedia: callback error for rev %d: %s"
+              revid (error-message-string err)))))
 
 (defvar wikipedia--prefetch-queue nil
   "Queue of (TITLE . REVID) pairs pending prefetch.")
@@ -228,19 +267,24 @@ Kept conservative to avoid triggering MediaWiki API rate limits.")
 This fetches in the background without blocking Emacs, throttled to
 `wikipedia--prefetch-max-concurrent' concurrent requests."
   (setq wikipedia--prefetch-queue nil)
-  (dolist (entry entries)
-    (let ((title (alist-get 'title entry))
-          (revid (alist-get 'revid entry))
-          (old-revid (alist-get 'old_revid entry)))
-      (when (and title revid old-revid)
-        (unless (or (wikipedia--cache-get old-revid)
-                    (gethash old-revid wikipedia--prefetch-in-flight))
-          (push (cons title old-revid) wikipedia--prefetch-queue))
-        (unless (or (wikipedia--cache-get revid)
-                    (gethash revid wikipedia--prefetch-in-flight))
-          (push (cons title revid) wikipedia--prefetch-queue)))))
+  (let ((site (wp--canonical-site)))
+    (dolist (entry entries)
+      (let ((title (alist-get 'title entry))
+            (revid (alist-get 'revid entry))
+            (old-revid (alist-get 'old_revid entry)))
+        (when (and title revid old-revid)
+          (unless (wikipedia--cached-or-in-flight-p site old-revid)
+            (push (cons title old-revid) wikipedia--prefetch-queue))
+          (unless (wikipedia--cached-or-in-flight-p site revid)
+            (push (cons title revid) wikipedia--prefetch-queue))))))
   (setq wikipedia--prefetch-queue (nreverse wikipedia--prefetch-queue))
   (wikipedia--prefetch-drain-queue))
+
+(defun wikipedia--cached-or-in-flight-p (site revid)
+  "Return non-nil if REVID on SITE is cached or currently being fetched."
+  (let ((key (wikipedia--cache-key site revid)))
+    (or (gethash key wikipedia--revision-cache)
+        (gethash key wikipedia--prefetch-in-flight))))
 
 (defun wikipedia--prefetch-drain-queue ()
   "Start prefetch requests up to the concurrency limit."

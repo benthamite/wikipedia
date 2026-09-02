@@ -13,6 +13,7 @@
 
 ;;; Code:
 
+(require 'mm-url)
 (require 'wikipedia-adapter)
 
 (defcustom wikipedia-completion-limit 15
@@ -103,12 +104,15 @@ instead of a parsed query element."
 (defun wikipedia-completion--display-title (attrs)
   "Extract the best title from page ATTRS.
 Prefer the displaytitle (which preserves intentional capitalization
-like \"iPhone\"), falling back to the canonical title.  Strip any HTML
-markup that displaytitle may contain (e.g. italics)."
+like \"iPhone\"), falling back to the canonical title.  The
+displaytitle is HTML: markup such as italics is stripped and
+character entities such as \"&amp;\" are decoded, so that \"AT&T\" is
+offered as such rather than as \"AT&amp;T\"."
   (let ((display (cdr (assq 'displaytitle attrs)))
         (canonical (cdr (assq 'title attrs))))
     (if display
-        (replace-regexp-in-string "<[^>]+>" "" display)
+        (mm-url-decode-entities-string
+         (replace-regexp-in-string "<[^>]+>" "" display))
       canonical)))
 
 (defun wikipedia-completion--link-bounds ()

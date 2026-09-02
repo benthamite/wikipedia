@@ -59,6 +59,7 @@
 (require 'wikipedia-xtools)
 (require 'wikipedia-user)
 (require 'wikipedia-mirror)
+(require 'wikipedia-sync)
 
 ;; Conditionally load database module (requires SQLite support)
 (defvar wikipedia-test--sqlite-available
@@ -79,15 +80,19 @@
      ,@body))
 
 (defmacro wikipedia-test--with-cache (&rest body)
-  "Execute BODY with a fresh revision cache (max 5 entries)."
+  "Execute BODY with a fresh revision cache (max 5 entries).
+The \"en\" site is active, so bare revision IDs key under
+\"en.wikipedia.org\"."
   (declare (indent 0))
-  `(let ((wikipedia--revision-cache (make-hash-table :test 'eql))
-         (wikipedia--revision-cache-keys nil)
-         (wikipedia--revision-cache-max-size 5)
-         (wikipedia--prefetch-in-flight (make-hash-table :test 'eql))
-         (wikipedia--prefetch-pending-status-callbacks
-          (make-hash-table :test 'eql)))
-     ,@body))
+  `(wikipedia-test--with-site
+     (let ((wikipedia--revision-cache (make-hash-table :test 'equal))
+           (wikipedia--revision-cache-keys nil)
+           (wikipedia--revision-cache-max-size 5)
+           (wikipedia--prefetch-in-flight (make-hash-table :test 'equal))
+           (wikipedia--prefetch-pending-callbacks (make-hash-table :test 'equal))
+           (wikipedia--prefetch-pending-status-callbacks
+            (make-hash-table :test 'equal)))
+       ,@body)))
 
 (defmacro wikipedia-test--with-draft-dir (&rest body)
   "Execute BODY with a temporary draft directory, cleaned up afterward."
@@ -448,6 +453,46 @@
     (should (= (length wikipedia--revision-cache-keys)
                (hash-table-count wikipedia--revision-cache)))))
 
+(ert-deftest cache/entries-are-scoped-to-site ()
+  "A revision cached on one site is not returned for the same ID elsewhere.
+Revision IDs are site-local, so site B must not receive site A's content."
+  (wikipedia-test--with-cache
+    (wikipedia--cache-put 7 "from site A")
+    (should (equal (wikipedia--cache-get 7) "from site A"))
+    (let ((wp--current-site "es"))
+      (should-not (wikipedia--cache-get 7))
+      (wikipedia--cache-put 7 "from site B")
+      (should (equal (wikipedia--cache-get 7) "from site B")))
+    (should (equal (wikipedia--cache-get 7) "from site A"))
+    (should (equal (wikipedia--cache-get 7 "es.wikipedia.org") "from site B"))))
+
+(ert-deftest cache/in-flight-state-is-scoped-to-site ()
+  "An in-flight fetch on one site does not suppress a fetch on another."
+  (wikipedia-test--with-cache
+    (let (started)
+      (cl-letf (((symbol-function 'wikipedia--fetch-revision-start)
+                 (lambda (site _title revid _attempts)
+                   (push (cons site revid) started))))
+        (wikipedia--fetch-revision-async "Example" 42)
+        (let ((wp--current-site "es"))
+          (wikipedia--fetch-revision-async "Ejemplo" 42))
+        (should (equal (sort started (lambda (a b) (string< (car a) (car b))))
+                       '(("en" . 42) ("es" . 42))))))))
+
+(ert-deftest finish-revision-fetch/isolates-callback-errors ()
+  "One failing waiter neither blocks the others nor leaves stale state."
+  (wikipedia-test--with-cache
+    (let ((key (wikipedia--cache-key "en.wikipedia.org" 42))
+          second-called)
+      (puthash key (list (lambda (_) (setq second-called t))
+                         (lambda (_) (error "First waiter failed")))
+               wikipedia--prefetch-pending-callbacks)
+      (puthash key (list #'ignore) wikipedia--prefetch-pending-status-callbacks)
+      (wikipedia--finish-revision-fetch "en.wikipedia.org" 42 "content")
+      (should second-called)
+      (should-not (gethash key wikipedia--prefetch-pending-callbacks))
+      (should-not (gethash key wikipedia--prefetch-pending-status-callbacks)))))
+
 
 ;;;; ================================================================
 ;;;; 5. CRITICAL: Draft encode/decode tests
@@ -529,28 +574,29 @@
 ;;; Draft file path
 
 (ert-deftest draft-file-for-title/structure ()
-  "File path ends with .wiki inside draft directory."
+  "File path ends with .wiki inside the site's draft directory."
   (let ((wikipedia-draft-directory "/tmp/test-drafts"))
-    (let ((path (wikipedia-draft--file-for-title "Simple")))
+    (let ((path (wikipedia-draft--file-for-title "Simple" "en.wikipedia.org")))
       (should (string-suffix-p ".wiki" path))
-      (should (string-prefix-p "/tmp/test-drafts/" path)))))
+      (should (string-prefix-p "/tmp/test-drafts/en.wikipedia.org/" path)))))
 
 ;;; Draft I/O
 
 (ert-deftest draft-write-and-list ()
-  "Written draft appears in the list."
+  "Written draft appears in the list with its site."
   (wikipedia-test--with-draft-dir
-    (wikipedia-draft--write "Test Page" "content")
-    (should (member "Test Page" (wikipedia-draft--list)))))
+    (wikipedia-draft--write "Test Page" "en.wikipedia.org" "content")
+    (should (member '("en.wikipedia.org" . "Test Page")
+                    (wikipedia-draft--list)))))
 
 (ert-deftest draft-write-read-content ()
   "Written content can be read back verbatim."
   (wikipedia-test--with-draft-dir
     (let ((content "== Section ==\n''italic'' and '''bold'''.\n"))
-      (wikipedia-draft--write "Article" content)
+      (wikipedia-draft--write "Article" "en.wikipedia.org" content)
       (let ((read-back (with-temp-buffer
                          (insert-file-contents
-                          (wikipedia-draft--file-for-title "Article"))
+                          (wikipedia-draft--file-for-title "Article" "en.wikipedia.org"))
                          (buffer-string))))
         (should (equal read-back content))))))
 
@@ -558,11 +604,11 @@
   "Draft preserves Unicode content."
   (wikipedia-test--with-draft-dir
     (let ((content "日本語 with emojis and accents"))
-      (wikipedia-draft--write "日本語" content)
+      (wikipedia-draft--write "日本語" "ja.wikipedia.org" content)
       (let ((coding-system-for-read 'utf-8)
             (read-back (with-temp-buffer
                          (insert-file-contents
-                          (wikipedia-draft--file-for-title "日本語"))
+                          (wikipedia-draft--file-for-title "日本語" "ja.wikipedia.org"))
                          (buffer-string))))
         (should (equal read-back content))))))
 
@@ -575,16 +621,70 @@
     (should (null (wikipedia-draft--list)))))
 
 (ert-deftest draft-list/multiple-drafts ()
-  "Multiple drafts are all listed."
+  "Drafts from every site are all listed."
   (wikipedia-test--with-draft-dir
-    (wikipedia-draft--write "Alpha" "a")
-    (wikipedia-draft--write "Beta" "b")
-    (wikipedia-draft--write "Gamma" "c")
+    (wikipedia-draft--write "Alpha" "en.wikipedia.org" "a")
+    (wikipedia-draft--write "Beta" "en.wikipedia.org" "b")
+    (wikipedia-draft--write "Gamma" "es.wikipedia.org" "c")
     (let ((drafts (wikipedia-draft--list)))
       (should (= (length drafts) 3))
-      (should (member "Alpha" drafts))
-      (should (member "Beta" drafts))
-      (should (member "Gamma" drafts)))))
+      (should (member '("en.wikipedia.org" . "Alpha") drafts))
+      (should (member '("en.wikipedia.org" . "Beta") drafts))
+      (should (member '("es.wikipedia.org" . "Gamma") drafts)))))
+
+(ert-deftest draft-write/same-title-on-two-sites-does-not-overwrite ()
+  "Saving the same title from two wikis keeps both drafts."
+  (wikipedia-test--with-draft-dir
+    (wikipedia-draft--write "Test" "en.wikipedia.org" "english")
+    (wikipedia-draft--write "Test" "es.wikipedia.org" "español")
+    (should (equal (wikipedia-test--file-string
+                    (wikipedia-draft--file-for-title "Test" "en.wikipedia.org"))
+                   "english"))
+    (should (equal (wikipedia-test--file-string
+                    (wikipedia-draft--file-for-title "Test" "es.wikipedia.org"))
+                   "español"))))
+
+(defun wikipedia-test--file-string (file)
+  "Return the contents of FILE as a string."
+  (let ((coding-system-for-read 'utf-8))
+    (with-temp-buffer
+      (insert-file-contents file)
+      (buffer-string))))
+
+(ert-deftest draft-migrate-legacy/files-under-active-site ()
+  "Drafts saved before per-site storage move into the active site's directory."
+  (wikipedia-test--with-draft-dir
+    (wikipedia-test--with-site
+      (let ((legacy (expand-file-name "Old Draft.wiki" wikipedia-draft-directory)))
+        (with-temp-file legacy (insert "legacy"))
+        (should (equal (wikipedia-draft--list)
+                       '(("en.wikipedia.org" . "Old Draft"))))
+        (should-not (file-exists-p legacy))
+        (should (equal (wikipedia-test--file-string
+                        (wikipedia-draft--file-for-title "Old Draft" "en.wikipedia.org"))
+                       "legacy"))))))
+
+(ert-deftest draft-migrate-legacy/requires-session ()
+  "Legacy drafts cannot be filed without knowing the site."
+  (wikipedia-test--with-draft-dir
+    (let ((wp--current-site nil)
+          (mediawiki-site nil))
+      (with-temp-file (expand-file-name "Old Draft.wiki" wikipedia-draft-directory)
+        (insert "legacy"))
+      (should-error (wikipedia-draft--list) :type 'user-error))))
+
+(ert-deftest draft-migrate-legacy/does-not-overwrite-existing ()
+  "A legacy draft is left in place when the site already has that title."
+  (wikipedia-test--with-draft-dir
+    (wikipedia-test--with-site
+      (wikipedia-draft--write "Old Draft" "en.wikipedia.org" "new")
+      (let ((legacy (expand-file-name "Old Draft.wiki" wikipedia-draft-directory)))
+        (with-temp-file legacy (insert "legacy"))
+        (wikipedia-draft--migrate-legacy "en.wikipedia.org")
+        (should (file-exists-p legacy))
+        (should (equal (wikipedia-test--file-string
+                        (wikipedia-draft--file-for-title "Old Draft" "en.wikipedia.org"))
+                       "new"))))))
 
 
 ;;;; ================================================================
@@ -825,24 +925,48 @@
 
 (ert-deftest mirror-format-entry/basic ()
   "Format a watched page with revisions."
-  (let* ((row '(1 "Test Article" 1704067200 1 5))
+  (let* ((row '(1 "Test Article" "en.wikipedia.org" 1704067200 1 5))
          (entry (wikipedia-mirror--format-entry row))
          (cols (cadr entry)))
-    (should (= (car entry) 1))
+    (should (equal (car entry) '(1 "Test Article" "en.wikipedia.org")))
     (should (equal (aref cols 0) "Test Article"))
-    (should (equal (aref cols 1) "5"))
-    (should (equal (aref cols 3) "Yes"))))
+    (should (equal (aref cols 1) "en.wikipedia.org"))
+    (should (equal (aref cols 2) "5"))
+    (should (equal (aref cols 4) "Yes"))))
 
 (ert-deftest mirror-format-entry/unwatched ()
-  (let* ((row '(1 "Article" nil 0 3))
+  (let* ((row '(1 "Article" "en.wikipedia.org" nil 0 3))
          (cols (cadr (wikipedia-mirror--format-entry row))))
-    (should (equal (aref cols 2) "Never"))
-    (should (equal (aref cols 3) "No"))))
+    (should (equal (aref cols 3) "Never"))
+    (should (equal (aref cols 4) "No"))))
 
 (ert-deftest mirror-format-entry/zero-revisions ()
-  (let* ((row '(1 "Empty" nil 0 0))
+  (let* ((row '(1 "Empty" "en.wikipedia.org" nil 0 0))
          (cols (cadr (wikipedia-mirror--format-entry row))))
-    (should (equal (aref cols 1) "0"))))
+    (should (equal (aref cols 2) "0"))))
+
+(ert-deftest mirror-format-entry/retains-site-identity ()
+  "Rows from different sites keep their own site in the entry ID.
+Commands on a row read the site from there, so a page from the
+Spanish wiki is never opened or synced against the English one."
+  (let ((en (wikipedia-mirror--format-entry '(1 "Test" "en.wikipedia.org" nil 1 1)))
+        (es (wikipedia-mirror--format-entry '(2 "Test" "es.wikipedia.org" nil 1 1))))
+    (should (equal (nth 2 (car en)) "en.wikipedia.org"))
+    (should (equal (nth 2 (car es)) "es.wikipedia.org"))
+    (should-not (equal (car en) (car es)))))
+
+(ert-deftest mirror-ensure-site/logs-in-to-row-site ()
+  "Opening a row from another site logs in to that site first."
+  (wikipedia-test--with-site
+    (let (logged-in)
+      (cl-letf (((symbol-function 'wp--login)
+                 (lambda (name) (setq logged-in name))))
+        (wikipedia-mirror--ensure-site "en.wikipedia.org")
+        (should-not logged-in)
+        (wikipedia-mirror--ensure-site "es.wikipedia.org")
+        (should (equal logged-in "es"))
+        (should-error (wikipedia-mirror--ensure-site "fr.wikipedia.org")
+                      :type 'user-error)))))
 
 
 ;;;; ================================================================
@@ -864,24 +988,32 @@
 
   (ert-deftest db/insert-and-get-page ()
     (wikipedia-test--with-db
-      (let ((page-id (wikipedia-db-insert-page "Test Article")))
+      (let ((page-id (wikipedia-db-insert-page "Test Article" "en.wikipedia.org")))
         (should page-id)
-        (let ((page (wikipedia-db-get-page "Test Article")))
+        (let ((page (wikipedia-db-get-page "Test Article" "en.wikipedia.org")))
           (should page)
           (should (equal (nth 1 page) "Test Article"))))))
 
   (ert-deftest db/insert-page-idempotent ()
     (wikipedia-test--with-db
-      (should (= (wikipedia-db-insert-page "Article")
-                 (wikipedia-db-insert-page "Article")))))
+      (should (= (wikipedia-db-insert-page "Article" "en.wikipedia.org")
+                 (wikipedia-db-insert-page "Article" "en.wikipedia.org")))))
 
   (ert-deftest db/get-page-not-found ()
     (wikipedia-test--with-db
-      (should (null (wikipedia-db-get-page "Nonexistent")))))
+      (should (null (wikipedia-db-get-page "Nonexistent" "en.wikipedia.org")))))
+
+  (ert-deftest db/page-operations-require-site ()
+    "The storage layer never guesses a site on the caller's behalf."
+    (wikipedia-test--with-db
+      (should-error (wikipedia-db-insert-page "Test" nil))
+      (should-error (wikipedia-db-get-page "Test" ""))
+      (should-error (wikipedia-db-get-watched-pages nil))
+      (should-error (wikipedia-db-get-ai-scores nil))))
 
   (ert-deftest db/insert-and-get-revision ()
     (wikipedia-test--with-db
-      (let* ((pid (wikipedia-db-insert-page "Test"))
+      (let* ((pid (wikipedia-db-insert-page "Test" "en.wikipedia.org"))
              (rid (wikipedia-db-insert-revision
                    pid 12345 12344 "User" "2024-01-01T00:00:00Z" "comment" 500)))
         (should rid)
@@ -891,21 +1023,21 @@
 
   (ert-deftest db/insert-revision-idempotent ()
     (wikipedia-test--with-db
-      (let ((pid (wikipedia-db-insert-page "Test")))
+      (let ((pid (wikipedia-db-insert-page "Test" "en.wikipedia.org")))
         (wikipedia-db-insert-revision pid 100 nil "User" nil nil nil)
         (wikipedia-db-insert-revision pid 100 nil "User" nil nil nil)
         (should (= (length (wikipedia-db-get-revisions pid)) 1)))))
 
   (ert-deftest db/insert-and-get-content ()
     (wikipedia-test--with-db
-      (let* ((pid (wikipedia-db-insert-page "Test"))
+      (let* ((pid (wikipedia-db-insert-page "Test" "en.wikipedia.org"))
              (rid (wikipedia-db-insert-revision pid 100 nil nil nil nil nil)))
         (wikipedia-db-insert-content rid "== Hello ==\nWorld")
         (should (equal (wikipedia-db-get-content rid) "== Hello ==\nWorld")))))
 
   (ert-deftest db/has-content-p ()
     (wikipedia-test--with-db
-      (let* ((pid (wikipedia-db-insert-page "Test"))
+      (let* ((pid (wikipedia-db-insert-page "Test" "en.wikipedia.org"))
              (rid (wikipedia-db-insert-revision pid 100 nil nil nil nil nil)))
         (should-not (wikipedia-db-has-content-p rid))
         (wikipedia-db-insert-content rid "content")
@@ -913,18 +1045,34 @@
 
   (ert-deftest db/set-and-get-watched ()
     (wikipedia-test--with-db
-      (wikipedia-db-set-watched "A" t)
-      (wikipedia-db-set-watched "B" nil)
-      (wikipedia-db-set-watched "C" t)
-      (let* ((watched (wikipedia-db-get-watched-pages))
+      (wikipedia-db-set-watched "A" t "en.wikipedia.org")
+      (wikipedia-db-set-watched "B" nil "en.wikipedia.org")
+      (wikipedia-db-set-watched "C" t "en.wikipedia.org")
+      (wikipedia-db-set-watched "D" t "es.wikipedia.org")
+      (let* ((watched (wikipedia-db-get-watched-pages "en.wikipedia.org"))
              (titles (mapcar #'cadr watched)))
         (should (= (length watched) 2))
         (should (member "A" titles))
         (should (member "C" titles)))))
 
+  (ert-deftest db/reconcile-watched ()
+    "Reconciling makes the stored watched set equal to the given titles."
+    (wikipedia-test--with-db
+      (wikipedia-db-set-watched "Stale" t "en.wikipedia.org")
+      (wikipedia-db-set-watched "Kept" t "en.wikipedia.org")
+      (wikipedia-db-set-watched "Other" t "es.wikipedia.org")
+      (let ((changes (wikipedia-db-reconcile-watched '("Kept" "New") "en.wikipedia.org")))
+        (should (equal changes '(1 . 1)))
+        (should (equal (sort (mapcar #'cadr (wikipedia-db-get-watched-pages "en.wikipedia.org"))
+                             #'string<)
+                       '("Kept" "New")))
+        (should (equal (mapcar #'cadr (wikipedia-db-get-watched-pages "es.wikipedia.org"))
+                       '("Other")))
+        (should (wikipedia-db-get-page "Stale" "en.wikipedia.org")))))
+
   (ert-deftest db/get-latest-revision ()
     (wikipedia-test--with-db
-      (let ((pid (wikipedia-db-insert-page "Test")))
+      (let ((pid (wikipedia-db-insert-page "Test" "en.wikipedia.org")))
         (wikipedia-db-insert-revision pid 100 nil "A" nil nil nil)
         (wikipedia-db-insert-revision pid 200 100 "B" nil nil nil)
         (wikipedia-db-insert-revision pid 150 100 "C" nil nil nil)
@@ -932,18 +1080,72 @@
 
   (ert-deftest db/get-revision-by-revid ()
     (wikipedia-test--with-db
-      (let ((pid (wikipedia-db-insert-page "My Page")))
+      (let ((pid (wikipedia-db-insert-page "My Page" "en.wikipedia.org")))
         (wikipedia-db-insert-revision pid 999 nil "Author" "2024-01-01" "test" 100)
-        (let ((row (wikipedia-db-get-revision-by-revid 999)))
+        (let ((row (wikipedia-db-get-revision-by-revid 999 pid)))
           (should row)
           (should (= (nth 2 row) 999))
           (should (equal (nth 8 row) "My Page"))))))
 
+  (ert-deftest db/get-revision-by-revid-is-scoped-to-page ()
+    "The same revision ID on two sites resolves to each page's own row."
+    (wikipedia-test--with-db
+      (let ((en (wikipedia-db-insert-page "Test" "en.wikipedia.org"))
+            (es (wikipedia-db-insert-page "Test" "es.wikipedia.org")))
+        (wikipedia-db-insert-revision en 7 nil "English" nil nil nil)
+        (wikipedia-db-insert-revision es 7 nil "Spanish" nil nil nil)
+        (should (equal (nth 4 (wikipedia-db-get-revision-by-revid 7 en)) "English"))
+        (should (equal (nth 4 (wikipedia-db-get-revision-by-revid 7 es)) "Spanish"))
+        (should-error (wikipedia-db-get-revision-by-revid 7 nil)))))
+
+  (ert-deftest sync-page/stores-under-active-site ()
+    "Synchronizing records the page under the active site's canonical name."
+    (wikipedia-test--with-db
+      (wikipedia-test--with-site
+        (cl-letf (((symbol-function 'wp--ensure-logged-in) #'ignore)
+                  ((symbol-function 'wp--get-page-history)
+                   (lambda (&rest _) '(((revid . 5) (parentid . 4) (user . "U")))))
+                  ((symbol-function 'wp--get-revision-content)
+                   (lambda (&rest _) "content")))
+          (let ((wp--current-site "es"))
+            (wikipedia-sync-page "Test"))
+          (should-not (wikipedia-db-get-page "Test" "en.wikipedia.org"))
+          (let ((page (wikipedia-db-get-page "Test" "es.wikipedia.org")))
+            (should page)
+            (should (numberp (nth 3 page))))))))
+
+  (ert-deftest sync-page/content-failure-is-not-marked-synced ()
+    "A failed content fetch propagates and leaves last_synced unset."
+    (wikipedia-test--with-db
+      (wikipedia-test--with-site
+        (cl-letf (((symbol-function 'wp--ensure-logged-in) #'ignore)
+                  ((symbol-function 'wp--get-page-history)
+                   (lambda (&rest _) '(((revid . 5) (parentid . 4)))))
+                  ((symbol-function 'wp--get-revision-content)
+                   (lambda (&rest _) nil)))
+          (should-error (wikipedia-sync-page "Test"))
+          (should (null (nth 3 (wikipedia-db-get-page "Test" "en.wikipedia.org"))))
+          (should (equal (wikipedia-sync--sync-titles '("Test") "Syncing")
+                         '("Test")))))))
+
+  (ert-deftest ai-review-restore-cached-scores/uses-active-site ()
+    "Restored scores come from the active site only."
+    (wikipedia-test--with-db
+      (wikipedia-test--with-site
+        (wikipedia-db-set-ai-score "Test" "en.wikipedia.org" 0.9 "english" 1 2)
+        (wikipedia-db-set-ai-score "Test" "es.wikipedia.org" 0.1 "spanish" 3 4)
+        (with-temp-buffer
+          (setq-local wikipedia-watchlist--scores (make-hash-table :test 'equal))
+          (let ((wp--current-site "es"))
+            (wikipedia-ai-review--restore-cached-scores))
+          (should (equal (gethash "Test" wikipedia-watchlist--scores) '(0.1 . "spanish")))
+          (should (equal (gethash "Test" wikipedia-ai-review--scored-revisions) '(3 . 4)))))))
+
   (ert-deftest db/update-page-synced ()
     (wikipedia-test--with-db
-      (let ((pid (wikipedia-db-insert-page "Test")))
+      (let ((pid (wikipedia-db-insert-page "Test" "en.wikipedia.org")))
         (wikipedia-db-update-page-synced pid)
-        (should (numberp (nth 3 (wikipedia-db-get-page "Test")))))))
+        (should (numberp (nth 3 (wikipedia-db-get-page "Test" "en.wikipedia.org")))))))
 
   (ert-deftest db/multiple-sites ()
     "Same title from different sites creates separate records."
@@ -957,9 +1159,9 @@
 
   (ert-deftest db/stats ()
     (wikipedia-test--with-db
-      (let* ((pid (wikipedia-db-insert-page "Test"))
+      (let* ((pid (wikipedia-db-insert-page "Test" "en.wikipedia.org"))
              (rid (wikipedia-db-insert-revision pid 100 nil nil nil nil nil)))
-        (wikipedia-db-set-watched "Test" t)
+        (wikipedia-db-set-watched "Test" t "en.wikipedia.org")
         (wikipedia-db-insert-content rid "hello")
         (let ((stats (wikipedia-db-stats)))
           (should (= (plist-get stats :pages) 1))
@@ -970,7 +1172,7 @@
   (ert-deftest db/revisions-ordered-by-revid-desc ()
     "Revisions are returned newest first."
     (wikipedia-test--with-db
-      (let ((pid (wikipedia-db-insert-page "Test")))
+      (let ((pid (wikipedia-db-insert-page "Test" "en.wikipedia.org")))
         (wikipedia-db-insert-revision pid 10 nil nil nil nil nil)
         (wikipedia-db-insert-revision pid 30 nil nil nil nil nil)
         (wikipedia-db-insert-revision pid 20 nil nil nil nil nil)
@@ -982,7 +1184,7 @@
   (ert-deftest db/content-upsert ()
     "Inserting content for same revision replaces it."
     (wikipedia-test--with-db
-      (let* ((pid (wikipedia-db-insert-page "Test"))
+      (let* ((pid (wikipedia-db-insert-page "Test" "en.wikipedia.org"))
              (rid (wikipedia-db-insert-revision pid 100 nil nil nil nil nil)))
         (wikipedia-db-insert-content rid "version 1")
         (wikipedia-db-insert-content rid "version 2")
@@ -991,7 +1193,7 @@
   (ert-deftest db/insert-content-nil-is-noop ()
     "Inserting nil content does nothing."
     (wikipedia-test--with-db
-      (let* ((pid (wikipedia-db-insert-page "Test"))
+      (let* ((pid (wikipedia-db-insert-page "Test" "en.wikipedia.org"))
              (rid (wikipedia-db-insert-revision pid 100 nil nil nil nil nil)))
         (wikipedia-db-insert-content rid nil)
         (should-not (wikipedia-db-has-content-p rid))))))
@@ -1326,25 +1528,28 @@
                  '(:error (error http 500))))))
 
 (ert-deftest revision-fetch-callback/retries-rate-limit-without-failing ()
-  "HTTP 429 schedules a retry without firing pending callbacks."
+  "HTTP 429 schedules a retry without firing pending callbacks.
+The retry carries the site the fetch was started on, so switching
+sites between attempts does not redirect it."
   (wikipedia-test--with-cache
-    (let ((wikipedia--prefetch-pending-callbacks (make-hash-table :test 'eql))
+    (let ((key (wikipedia--cache-key "en.wikipedia.org" 42))
           scheduled callback-called)
-      (puthash 42 (list (lambda (_) (setq callback-called t)))
+      (puthash key (list (lambda (_) (setq callback-called t)))
                wikipedia--prefetch-pending-callbacks)
       (cl-letf (((symbol-function 'wikipedia--revision-fetch-retry-delay)
                  (lambda (_status) 3))
                 ((symbol-function 'run-at-time)
                  (lambda (delay _repeat function &rest args)
                    (setq scheduled (list delay function args)))))
-        (wikipedia--handle-revision-fetch-response
-         '(:error (error http 429)) "Example" 42 0)
+        (let ((wp--current-site "es"))
+          (wikipedia--handle-revision-fetch-response
+           '(:error (error http 429)) "en" "Example" 42 0))
         (should-not callback-called)
         (should (equal (car scheduled) 3))
         (should (eq (cadr scheduled) #'wikipedia--fetch-revision-start))
-        (should (equal (caddr scheduled) '("Example" 42 1)))
-        (should (eq (gethash 42 wikipedia--prefetch-in-flight) 'retrying))
-        (should (gethash 42 wikipedia--prefetch-pending-callbacks))))))
+        (should (equal (caddr scheduled) '("en" "Example" 42 1)))
+        (should (eq (gethash key wikipedia--prefetch-in-flight) 'retrying))
+        (should (gethash key wikipedia--prefetch-pending-callbacks))))))
 
 
 ;;;; AI review queue state
@@ -1390,6 +1595,8 @@
     (cl-letf (((symbol-function 'wikipedia-ai-review--fetch-diff-async)
                (lambda (_old _rev _title callback)
                  (funcall callback nil)))
+              ((symbol-function 'wikipedia-ai-review--range-current-p)
+               (lambda (&rest _) t))
               ((symbol-function 'wikipedia-watchlist--maybe-sort-by-score)
                #'ignore))
       (wikipedia-ai-review--process-next)
@@ -1397,6 +1604,218 @@
       (should (= wikipedia-ai-review--scored 0))
       (should (= wikipedia-ai-review--skipped 0))
       (should (= wikipedia-ai-review--failed 1)))))
+
+(ert-deftest ai-review-process-next/skips-group-when-watchlist-changed ()
+  "A queued group whose revision range is no longer shown is skipped."
+  (let ((wikipedia-ai-review--queue '(("Example" 1 2)))
+        (wikipedia-ai-review--watchlist-buffer nil)
+        (wikipedia-ai-review--processed 0)
+        (wikipedia-ai-review--scored 0)
+        (wikipedia-ai-review--skipped 0)
+        (wikipedia-ai-review--failed 0)
+        (wikipedia-ai-review--total 1)
+        (wikipedia-ai-review--active t)
+        fetched)
+    (cl-letf (((symbol-function 'wikipedia-ai-review--fetch-diff-async)
+               (lambda (&rest _) (setq fetched t)))
+              ((symbol-function 'wikipedia-watchlist--maybe-sort-by-score)
+               #'ignore))
+      (wikipedia-ai-review--process-next)
+      (should-not fetched)
+      (should (= wikipedia-ai-review--skipped 1))
+      (should (= wikipedia-ai-review--processed 1)))))
+
+(ert-deftest ai-review-range-current-p/matches-watchlist-buffer ()
+  "A range is current only while the watchlist buffer shows it for that site."
+  (with-temp-buffer
+    (setq-local wikipedia-watchlist--grouped-entries
+                '(("Example" . (((revid . 2) (old_revid . 1))))))
+    (setq-local wikipedia-watchlist--site "en.wikipedia.org")
+    (let ((wikipedia-ai-review--watchlist-buffer (current-buffer))
+          (wikipedia-ai-review--site "en.wikipedia.org"))
+      (should (wikipedia-ai-review--range-current-p "Example" 1 2))
+      (should-not (wikipedia-ai-review--range-current-p "Example" 1 3))
+      (should-not (wikipedia-ai-review--range-current-p "Other" 1 2))
+      (setq-local wikipedia-watchlist--site "es.wikipedia.org")
+      (should-not (wikipedia-ai-review--range-current-p "Example" 1 2)))))
+
+(ert-deftest ai-review-fetch-diff-async/calls-callback-once ()
+  "An error raised by the callback is not answered with a second nil call."
+  (wikipedia-test--with-cache
+    (wikipedia--cache-put 1 "one")
+    (wikipedia--cache-put 2 "two")
+    (let (calls)
+      (should-error
+       (wikipedia-ai-review--fetch-diff-async
+        1 2 "Example"
+        (lambda (diff)
+          (push diff calls)
+          (error "Downstream failure"))))
+      (should (= (length calls) 1))
+      (should (stringp (car calls))))))
+
+(ert-deftest ai-review-record-result/storage-error-counts-once ()
+  "A storage error counts the group as failed, not as scored and failed."
+  (let ((wikipedia-ai-review--processed 0)
+        (wikipedia-ai-review--scored 0)
+        (wikipedia-ai-review--failed 0))
+    (cl-letf (((symbol-function 'wikipedia-ai-review--store-score)
+               (lambda (&rest _) (error "Database unavailable"))))
+      (wikipedia-ai-review--record-result "Example" (cons 0.5 "reason") 1 2))
+    (should (= wikipedia-ai-review--processed 1))
+    (should (= wikipedia-ai-review--scored 0))
+    (should (= wikipedia-ai-review--failed 1))))
+
+(ert-deftest diff-follow/shows-failure-when-fetch-fails ()
+  "Diff follow renders an explicit failure instead of staying at Loading."
+  (wikipedia-test--with-cache
+    (let ((source (generate-new-buffer "*follow-source*")))
+      (unwind-protect
+          (with-current-buffer source
+            (setq wikipedia-diff-follow--last-revid 2)
+            (cl-letf (((symbol-function 'wikipedia--fetch-revision-async)
+                       (lambda (_title _revid callback &optional _status)
+                         (funcall callback nil)))
+                      ((symbol-function 'wikipedia-diff-follow--display-buffer)
+                       #'ignore))
+              (wikipedia-diff-follow--fetch-both-async 1 2 "Example" nil)
+              (with-current-buffer wikipedia-diff-follow--buffer-name
+                (should (string-match-p "Could not fetch" (buffer-string)))
+                (should (string-match-p "failed" header-line-format)))))
+        (kill-buffer source)
+        (when (get-buffer wikipedia-diff-follow--buffer-name)
+          (kill-buffer wikipedia-diff-follow--buffer-name))))))
+
+(ert-deftest watchlist-mark-read/rolls-back-on-server-failure ()
+  "A rejected mark-as-read request restores the local unread state."
+  (with-temp-buffer
+    (setq-local wikipedia-watchlist--read (make-hash-table :test 'eql))
+    (let (pending-callback)
+      (cl-letf (((symbol-function 'wp--mark-pages-seen-async)
+                 (lambda (_titles callback) (setq pending-callback callback)))
+                ((symbol-function 'wikipedia-watchlist--redisplay) #'ignore))
+        (puthash 10 t wikipedia-watchlist--read)
+        (wikipedia-watchlist--mark-read-async '("Example") '(10 11 12))
+        (should (gethash 11 wikipedia-watchlist--read))
+        (funcall pending-callback nil)
+        (should (gethash 10 wikipedia-watchlist--read))
+        (should-not (gethash 11 wikipedia-watchlist--read))
+        (should-not (gethash 12 wikipedia-watchlist--read))
+        (wikipedia-watchlist--mark-read-async '("Example") '(11))
+        (funcall pending-callback t)
+        (should (gethash 11 wikipedia-watchlist--read))))))
+
+(ert-deftest api-call-async/http-200-with-api-error-fails ()
+  "A MediaWiki error carried in an HTTP 200 body is not a success."
+  (with-temp-buffer
+    (insert "HTTP/1.1 200 OK\r\nContent-Type: text/xml\r\n\r\n"
+            "<?xml version=\"1.0\"?><api><error code=\"badtoken\" info=\"Invalid CSRF token.\" /></api>")
+    (should-not (wp--async-response-success-p "edit"))))
+
+(ert-deftest api-call-async/http-200-without-error-succeeds ()
+  (with-temp-buffer
+    (insert "HTTP/1.1 200 OK\r\n\r\n"
+            "<?xml version=\"1.0\"?><api><setnotificationtimestamp /></api>")
+    (should (wp--async-response-success-p "setnotificationtimestamp"))))
+
+(ert-deftest api-call-async/non-2xx-fails ()
+  (with-temp-buffer
+    (insert "HTTP/1.1 500 Internal Server Error\r\n\r\n<api />")
+    (should-not (wp--async-response-success-p "edit"))))
+
+(ert-deftest get-watchlist-titles/follows-continuation ()
+  "The full watched set is collected across continuation pages."
+  (wikipedia-test--with-site
+    (let (requests)
+      (cl-letf (((symbol-function 'wp--api-post)
+                 (lambda (_site _action params)
+                   (push params requests)
+                   ;; Mirrors the live XML shape: watchlistraw sits
+                   ;; directly under <api>, beside <continue>.
+                   (if (assoc "wrcontinue" params)
+                       '(api nil (watchlistraw nil (wr ((title . "C")))))
+                     '(api nil
+                           (continue ((wrcontinue . "0|C") (continue . "-||")))
+                           (watchlistraw nil
+                                         (wr ((title . "A")))
+                                         (wr ((title . "B")))))))))
+        (should (equal (wp--get-watchlist-titles) '("A" "B" "C")))
+        (should (= (length requests) 2))
+        (should (equal (cdr (assoc "wrcontinue" (car requests))) "0|C"))
+        (should (equal (cdr (assoc "list" (car requests))) "watchlistraw"))))))
+
+(ert-deftest continue-params/nil-without-continue ()
+  (should-not (wp--continue-params '(api nil (query nil)))))
+
+(ert-deftest xtools-display-top-editors/handles-vector-and-nested-timestamps ()
+  "Top editors from `json-read' are a vector with nested edit objects."
+  (let ((data '((project . "en.wikipedia.org")
+                (top_editors . [((rank . 1) (username . "Alice") (count . 73) (minor . 2)
+                                 (first_edit . ((id . 1) (timestamp . "2014-05-16T16:49:11Z")))
+                                 (latest_edit . ((id . 2) (timestamp . "2017-09-20T02:48:59Z"))))]))))
+    (cl-letf (((symbol-function 'pop-to-buffer) #'ignore))
+      (unwind-protect
+          (progn
+            (wikipedia-xtools--display-top-editors "Emacs" data)
+            (with-current-buffer "*XTools Top Editors: Emacs*"
+              (should (string-match-p "Alice.*73 edits (2 minor)" (buffer-string)))
+              (should (string-match-p "2014-05-16 16:49:11 - 2017-09-20 02:48:59"
+                                      (buffer-string)))))
+        (when (get-buffer "*XTools Top Editors: Emacs*")
+          (kill-buffer "*XTools Top Editors: Emacs*"))))))
+
+(ert-deftest xtools-display-page-stats/reads-creator ()
+  "Page stats show the creator field returned by the live API."
+  (let ((data '((project . "en.wikipedia.org") (revisions . 2273)
+                (creator . "Stephen Gilbert") (created_at . "2001-11-06T22:14:32Z")
+                (assessment . ((value . "B"))))))
+    (cl-letf (((symbol-function 'pop-to-buffer) #'ignore))
+      (unwind-protect
+          (progn
+            (wikipedia-xtools--display-page-stats "Emacs" data)
+            (with-current-buffer "*XTools Page: Emacs*"
+              (should (string-match-p "Created by:.*Stephen Gilbert" (buffer-string)))
+              (should (string-match-p "Assessment:.*B" (buffer-string)))))
+        (when (get-buffer "*XTools Page: Emacs*")
+          (kill-buffer "*XTools Page: Emacs*"))))))
+
+(ert-deftest completion-display-title/decodes-entities ()
+  "Entities in displaytitle are decoded so AT&T is offered as AT&T."
+  (should (equal (wikipedia-completion--display-title
+                  '((displaytitle . "AT&amp;T") (title . "AT&T")))
+                 "AT&T"))
+  (should (equal (wikipedia-completion--display-title
+                  '((displaytitle . "<i>iPhone</i>") (title . "IPhone")))
+                 "iPhone")))
+
+(ert-deftest extract-title-from-url/query-plus-is-space ()
+  "In a query string, + encodes a space; in a path it is literal."
+  (should (equal (wikipedia--extract-title-from-url
+                  "https://en.wikipedia.org/w/index.php?title=Foo+Bar")
+                 "Foo Bar"))
+  (should (equal (wikipedia--extract-title-from-url
+                  "https://en.wikipedia.org/w/index.php?title=Foo%2BBar")
+                 "Foo+Bar"))
+  (should (equal (wikipedia--extract-title-from-url
+                  "https://en.wikipedia.org/wiki/C%2B%2B")
+                 "C++"))
+  (should (equal (wikipedia--extract-title-from-url
+                  "https://en.wikipedia.org/wiki/Google+")
+                 "Google+")))
+
+(ert-deftest auto-update-interval/rejects-zero ()
+  "A zero interval would create a one-shot timer, so it is rejected."
+  (should-error (wikipedia-auto-update--check-interval 0) :type 'user-error)
+  (should-error (wikipedia-auto-update--check-interval -5) :type 'user-error)
+  (should-error (wikipedia-auto-update--check-interval 1.5) :type 'user-error)
+  (should-not (wikipedia-auto-update--check-interval 60)))
+
+(ert-deftest canonical-site/derives-host-from-site-url ()
+  (wikipedia-test--with-site
+    (should (equal (wp--canonical-site) "en.wikipedia.org"))
+    (should (equal (wp--canonical-site "es") "es.wikipedia.org"))
+    (should (equal (wp--site-name-for-canonical "es.wikipedia.org") "es"))
+    (should-not (wp--site-name-for-canonical "fr.wikipedia.org"))))
 
 (ert-deftest show-diff/uses-async-fetch-when-cache-missing ()
   "Showing a diff fetches missing revisions asynchronously."

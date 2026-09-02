@@ -4,7 +4,10 @@
 
 ;;; Commentary:
 
-;; Synchronize watched Wikipedia pages to local SQLite storage.
+;; Synchronize watched Wikipedia pages to local SQLite storage.  Every
+;; database row written here is scoped to the canonical identifier of
+;; the active site (see `wp--canonical-site'), so the same title on two
+;; wikis never shares a record.
 
 ;;; Code:
 
@@ -28,18 +31,23 @@
 
 ;;;###autoload
 (defun wikipedia-sync-page (title)
-  "Sync page TITLE to local database."
+  "Sync page TITLE from the active site to the local database.
+Signals an error when any part of the sync fails, in which case the
+page's last-synced time is left unchanged."
   (interactive (list (wikipedia--read-page-title)))
   (wp--ensure-logged-in)
-  (let ((page-id (wikipedia-db-insert-page title)))
+  (let* ((site (wp--canonical-site))
+         (page-id (wikipedia-db-insert-page title site)))
     (message "Syncing %s..." title)
     (let ((revisions (wp--get-page-history title wikipedia-sync-revision-limit)))
       (wikipedia-sync--store-revisions page-id title revisions)
       (wikipedia-db-update-page-synced page-id)
-      (message "Synced %s: %d revisions" title (length revisions)))))
+      (message "Synced %s (%s): %d revisions" title site (length revisions)))))
 
 (defun wikipedia-sync--store-revisions (page-id title revisions)
-  "Store REVISIONS for PAGE-ID (TITLE) in database."
+  "Store REVISIONS for PAGE-ID (TITLE) in database.
+Errors while fetching content propagate to the caller so that a
+partially synced page is not reported as synced."
   (dolist (rev revisions)
     (let* ((revid (alist-get 'revid rev))
            (parentid (alist-get 'parentid rev))
@@ -53,17 +61,15 @@
       (when (and wikipedia-sync-fetch-content
                  (eql revid (alist-get 'revid (car revisions)))
                  (not (wikipedia-db-has-content-p rev-row-id)))
-        (condition-case err
-            (wikipedia-sync--fetch-content title revid rev-row-id)
-          (error
-           (message "Failed to fetch content for %s rev %d: %s"
-                    title revid (error-message-string err))))))))
+        (wikipedia-sync--fetch-content title revid rev-row-id)))))
 
 (defun wikipedia-sync--fetch-content (title revid rev-row-id)
-  "Fetch content for TITLE at REVID and store with REV-ROW-ID."
+  "Fetch content for TITLE at REVID and store with REV-ROW-ID.
+Signals an error when the wiki returns no content for the revision."
   (let ((content (wp--get-revision-content title revid)))
-    (when content
-      (wikipedia-db-insert-content rev-row-id content))))
+    (unless content
+      (error "No content returned for %s revision %d" title revid))
+    (wikipedia-db-insert-content rev-row-id content)))
 
 (defun wikipedia-sync--sync-titles (titles operation)
   "Sync each page in TITLES, reporting progress as OPERATION.
@@ -85,15 +91,18 @@ Returns the list of titles that failed to sync."
 
 ;;;###autoload
 (defun wikipedia-sync-watchlist ()
-  "Sync all pages from watchlist to local database."
+  "Sync every page on the active site's watchlist to the local database.
+The complete watched set is fetched (with continuation, so it is not
+capped or limited to recent edits) and the database's watched flags
+are reconciled against it: pages no longer watched are unmarked."
   (interactive)
   (wp--ensure-logged-in)
   (message "Fetching watchlist...")
-  ;; Fetch up to 500 entries (MediaWiki API maximum for list queries)
-  (let* ((entries (wp--get-watchlist 500))
-         (titles (delete-dups (mapcar (lambda (e) (alist-get 'title e)) entries))))
-    (dolist (title titles)
-      (wikipedia-db-set-watched title t))
+  (let* ((site (wp--canonical-site))
+         (titles (wp--get-watchlist-titles))
+         (changes (wikipedia-db-reconcile-watched titles site)))
+    (message "Watchlist for %s: %d pages (%d newly watched, %d unwatched)"
+             site (length titles) (car changes) (cdr changes))
     (let ((failed (wikipedia-sync--sync-titles titles "Syncing")))
       (if failed
           (message "Sync complete with %d failures: %s"
@@ -102,10 +111,10 @@ Returns the list of titles that failed to sync."
 
 ;;;###autoload
 (defun wikipedia-sync-update ()
-  "Update all watched pages in the database."
+  "Update all pages marked watched for the active site in the database."
   (interactive)
   (wp--ensure-logged-in)
-  (let ((watched (wikipedia-db-get-watched-pages)))
+  (let ((watched (wikipedia-db-get-watched-pages (wp--canonical-site))))
     (if (null watched)
         (message "No watched pages in database. Run M-x wikipedia-sync-watchlist first.")
       (let* ((titles (mapcar #'cadr watched))
