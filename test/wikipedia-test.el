@@ -1471,6 +1471,70 @@
                (car (all-completions "Alan" collection)))))
     (should (equal (wikipedia--read-page-title) "Alan Turing"))))
 
+(ert-deftest completion-table/offers-non-prefix-matches ()
+  "Titles that merely contain the input are offered, in API order."
+  (cl-letf (((symbol-function 'wikipedia-completion--fetch)
+             (lambda (_input) '("Ehrlich" "Paul Ehrlich" "Paul R. Ehrlich"))))
+    (let ((table (wikipedia-completion--make-table)))
+      (should (equal (all-completions "Ehrlich" table)
+                     '("Ehrlich" "Paul Ehrlich" "Paul R. Ehrlich")))
+      (should (test-completion "paul r. ehrlich" table))
+      (should-not (test-completion "Anne Ehrlich" table))
+      ;; TAB expands a shared prefix, and leaves text with none unchanged.
+      (should (equal (try-completion "Paul" table) "Paul "))
+      (should (equal (try-completion "R. Ehrlich" table) "R. Ehrlich")))))
+
+(ert-deftest completion-table/uses-minibuffer-input ()
+  "When a style passes an empty prefix, the minibuffer contents drive the fetch."
+  (let (fetched)
+    (cl-letf (((symbol-function 'wikipedia-completion--fetch)
+               (lambda (input) (push input fetched) '("Paul R. Ehrlich")))
+              ((symbol-function 'minibufferp) (lambda (&rest _) t))
+              ((symbol-function 'minibuffer-contents-no-properties)
+               (lambda () "Paul Ehrlich")))
+      (should (equal (all-completions "" (wikipedia-completion--make-table))
+                     '("Paul R. Ehrlich")))
+      (should (equal fetched '("Paul Ehrlich"))))))
+
+(ert-deftest completion-fetch/merges-prefix-and-search-results ()
+  "Prefix matches come first; search matches are appended without duplicates."
+  (wikipedia-completion--clear-cache)
+  (cl-letf (((symbol-function 'wp--ensure-logged-in) #'ignore)
+            ((symbol-function 'wikipedia-completion--prefix-titles)
+             (lambda (_) '("Paul Ehrlich" "Paul Ehrlich Institute")))
+            ((symbol-function 'wikipedia-completion--search-titles)
+             (lambda (_) '("Paul Ehrlich" "Paul R. Ehrlich"))))
+    (should (equal (wikipedia-completion--fetch "Paul Ehrlich")
+                   '("Paul Ehrlich" "Paul Ehrlich Institute" "Paul R. Ehrlich")))))
+
+(ert-deftest completion-search-titles/restricts-each-word-to-title ()
+  "The search query requires every typed word to appear in the title."
+  (let (params)
+    (cl-letf (((symbol-function 'wikipedia-completion--generator-titles)
+               (lambda (p) (setq params p) nil)))
+      (wikipedia-completion--search-titles "Paul  Ehrlich")
+      (should (equal (cdr (assoc "gsrsearch" params))
+                     "intitle:Paul intitle:Ehrlich"))
+      (should (equal (cdr (assoc "generator" params)) "search")))))
+
+(ert-deftest completion-generator-titles/no-results ()
+  "A query matching nothing, for which the API helper returns t, yields nil."
+  (cl-letf (((symbol-function 'wp--api-call) (lambda (&rest _) t)))
+    (should-not (wikipedia-completion--generator-titles nil))))
+
+(ert-deftest completion-generator-titles/sorted-by-index ()
+  "Pages are returned in the generator's ranking order, not API order."
+  (cl-letf (((symbol-function 'wp--api-call)
+             (lambda (&rest _)
+               '(query nil
+                       (pages nil
+                              (page ((title . "Bob Ehrlich") (index . "3")))
+                              (page ((title . "Ehrlich") (index . "1")))
+                              (page ((title . "IPhone") (index . "2")
+                                     (displaytitle . "<i>iPhone</i>"))))))))
+    (should (equal (wikipedia-completion--generator-titles nil)
+                   '("Ehrlich" "iPhone" "Bob Ehrlich")))))
+
 (ert-deftest completion-link-bounds/inside-link ()
   "Detect bounds when point is inside [[...]]."
   (with-temp-buffer
@@ -1521,8 +1585,9 @@
             (r2 (wikipedia-completion--fetch "Fo")))
         (should (equal r1 '("Foo" "Foobar")))
         (should (equal r2 '("Foo" "Foobar")))
-        ;; API should only be called once due to caching.
-        (should (= call-count 1))))))
+        ;; Each fetch makes two API calls (prefix search and title
+        ;; search); the second fetch is served from the cache.
+        (should (= call-count 2))))))
 
 (ert-deftest completion-fetch/empty-prefix ()
   "Empty prefix returns nil without calling the API."

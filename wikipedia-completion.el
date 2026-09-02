@@ -4,21 +4,26 @@
 
 ;;; Commentary:
 
-;; This module provides completion-at-point for wiki links in mediawiki-mode
-;; buffers.  When point is inside a `[[...]]' link, typing triggers
-;; prefix-based title suggestions from the MediaWiki API.
+;; This module provides page-title completion backed by the MediaWiki
+;; API.  The completion table serves both minibuffer prompts for page
+;; titles and completion-at-point inside `[[...]]' links in
+;; mediawiki-mode buffers.  Candidates combine a prefix search with a
+;; title search, so both partially typed words and words appearing
+;; anywhere in a title are matched.
 
 ;;; Code:
 
 (require 'wikipedia-adapter)
 
 (defcustom wikipedia-completion-limit 15
-  "Maximum number of completion candidates to fetch from the API."
+  "Maximum number of candidates to fetch from each API query.
+Two queries are made per input (a prefix search and a title search),
+so up to twice this many candidates may be offered."
   :type 'integer
   :group 'wikipedia)
 
 (defvar wikipedia-completion--cache (make-hash-table :test #'equal)
-  "Cache mapping prefix strings to (TIMESTAMP . TITLES) results.")
+  "Cache mapping input strings to (TIMESTAMP . TITLES) results.")
 
 (defvar wikipedia-completion--cache-ttl 300
   "Seconds before a cached completion result expires.")
@@ -27,13 +32,16 @@
   "Clear the completion cache."
   (clrhash wikipedia-completion--cache))
 
-(defun wikipedia-completion--fetch (prefix)
-  "Fetch page titles matching PREFIX from the MediaWiki API.
-Uses the generator form of prefixsearch combined with displaytitle
-so that titles like \"iPhone\" are returned with correct capitalization.
-Returns a list of title strings."
-  (when (and prefix (not (string-empty-p prefix)))
-    (let ((cached (gethash prefix wikipedia-completion--cache)))
+(defun wikipedia-completion--fetch (input)
+  "Return page titles relevant to INPUT, best matches first.
+Two API queries are merged: a prefix search, which handles partially
+typed words (\"Paul Ehr\"), and a full-text search restricted to
+titles, which finds pages whose title contains the typed words in any
+position (\"Ehrlich\" finds \"Paul R. Ehrlich\").  Prefix matches
+come first, then search matches not already listed.  Results are
+cached for `wikipedia-completion--cache-ttl' seconds."
+  (when (and input (not (string-empty-p input)))
+    (let ((cached (gethash input wikipedia-completion--cache)))
       (if (and cached
                (< (- (float-time) (car cached))
                   wikipedia-completion--cache-ttl))
@@ -41,26 +49,53 @@ Returns a list of title strings."
         (condition-case nil
             (progn
               (wp--ensure-logged-in)
-              (let* ((result (wp--api-call
-                              "query"
-                              (list (cons "generator" "prefixsearch")
-                                    (cons "gpssearch" prefix)
-                                    (cons "gpslimit"
-                                          (number-to-string
-                                           wikipedia-completion-limit))
-                                    (cons "prop" "info")
-                                    (cons "inprop" "displaytitle"))))
-                     (pages (cddr (assq 'pages (cddr result))))
-                     (titles
-                      (mapcar
-                       (lambda (page)
-                         (let ((attrs (cadr page)))
-                           (wikipedia-completion--display-title attrs)))
-                       pages)))
-                (puthash prefix (cons (float-time) titles)
+              (let ((titles
+                     (delete-dups
+                      (append (wikipedia-completion--prefix-titles input)
+                              (wikipedia-completion--search-titles input)))))
+                (puthash input (cons (float-time) titles)
                          wikipedia-completion--cache)
                 titles))
           (error nil))))))
+
+(defun wikipedia-completion--prefix-titles (input)
+  "Return titles from a prefix search for INPUT, in API ranking order."
+  (wikipedia-completion--generator-titles
+   (list (cons "generator" "prefixsearch")
+         (cons "gpssearch" input)
+         (cons "gpslimit" (number-to-string wikipedia-completion-limit)))))
+
+(defun wikipedia-completion--search-titles (input)
+  "Return titles from a title-restricted search for INPUT, in ranking order.
+Each word of INPUT must occur in the title, in any position."
+  (let ((words (split-string input "[[:space:]]+" t)))
+    (when words
+      (wikipedia-completion--generator-titles
+       (list (cons "generator" "search")
+             (cons "gsrsearch"
+                   (mapconcat (lambda (w) (concat "intitle:" w)) words " "))
+             (cons "gsrlimit" (number-to-string wikipedia-completion-limit)))))))
+
+(defun wikipedia-completion--generator-titles (generator-params)
+  "Run a query with GENERATOR-PARAMS and return display titles in rank order.
+The API returns pages in arbitrary order with an `index' attribute
+giving the generator's ranking, so pages are sorted by that attribute.
+Titles are taken from displaytitle so that titles like \"iPhone\" keep
+their intended capitalization.  Returns nil when the query matches
+nothing, in which case the API helper returns a non-list value
+instead of a parsed query element."
+  (let* ((result (wp--api-call
+                  "query"
+                  (append generator-params
+                          (list (cons "prop" "info")
+                                (cons "inprop" "displaytitle")))))
+         (pages (and (consp result)
+                     (cddr (assq 'pages (cddr result)))))
+         (ranked (sort (mapcar #'cadr pages)
+                       (lambda (a b)
+                         (< (string-to-number (or (cdr (assq 'index a)) "0"))
+                            (string-to-number (or (cdr (assq 'index b)) "0")))))))
+    (mapcar #'wikipedia-completion--display-title ranked)))
 
 (defun wikipedia-completion--display-title (attrs)
   "Extract the best title from page ATTRS.
@@ -104,14 +139,53 @@ Returns completion data when point is inside `[[...]]'."
             :exclusive t
             :company-prefix-length t))))
 
+(defun wikipedia-completion--input (string)
+  "Return the text to search for, given the STRING Emacs passed to the table.
+Completion styles such as `orderless' call the table with only the
+part of the input before the first completion boundary, which for this
+table is the empty string, so STRING alone is not enough to know what
+the user typed.  In the minibuffer the full input is the minibuffer
+contents; in a buffer it is the link target being typed.  STRING is
+used when neither applies."
+  (cond
+   ((minibufferp)
+    (minibuffer-contents-no-properties))
+   ((wikipedia-completion--link-bounds)
+    (let ((bounds (wikipedia-completion--link-bounds)))
+      (buffer-substring-no-properties (car bounds) (cdr bounds))))
+   (t string)))
+
 (defun wikipedia-completion--make-table ()
-  "Return a case-insensitive completion table backed by the API."
-  (let ((inner (completion-table-dynamic #'wikipedia-completion--fetch)))
-    (lambda (string pred action)
-      (if (eq action 'metadata)
-          '(metadata (category . wikipedia-page))
-        (let ((completion-ignore-case t))
-          (complete-with-action action inner string pred))))))
+  "Return a completion table of page titles relevant to the user's input.
+Unlike `completion-table-dynamic', the table does not narrow the API
+results to those starting with the typed text: the API already ranks
+them by relevance, and titles that merely contain the typed words
+(\"Ehrlich\" for \"Paul R. Ehrlich\") are wanted too.  Matching is
+case-insensitive."
+  (lambda (string pred action)
+    (cond
+     ((eq action 'metadata)
+      '(metadata (category . wikipedia-page)))
+     ((eq (car-safe action) 'boundaries)
+      nil)
+     (t
+      (let* ((completion-ignore-case t)
+             (candidates (wikipedia-completion--fetch
+                          (wikipedia-completion--input string)))
+             (candidates (if pred
+                             (seq-filter pred candidates)
+                           candidates)))
+        (cond
+         ((eq action t) candidates)
+         ((eq action 'lambda)
+          (and (member-ignore-case string candidates) t))
+         ((null action)
+          (cond
+           ((and (= (length candidates) 1)
+                 (string-equal-ignore-case string (car candidates)))
+            t)
+           ((try-completion string candidates))
+           (t string)))))))))
 
 (provide 'wikipedia-completion)
 

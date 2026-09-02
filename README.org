@@ -237,15 +237,16 @@ signaling an error while a review is already running.
 The user option ~wikipedia-ai-review-verbose~ controls whether
 per-entry progress messages are shown during scoring.
 
-** Wiki link completion
+** Title completion
 :PROPERTIES:
 :CUSTOM_ID: h:completion-options
 :END:
 
 #+vindex: wikipedia-completion-limit
 The user option ~wikipedia-completion-limit~ controls the maximum number
-of title candidates fetched from the MediaWiki API for each completion
-request.  The default value is ~15~.  Increase this if you find that the
+of title candidates fetched by each of the two API queries (prefix
+search and title search) made for a completion request, so up to twice
+this many candidates may be offered.  The default value is ~15~.  Increase this if you find that the
 desired page frequently does not appear among the suggestions; decrease
 it if API latency is a concern on slow connections.
 
@@ -898,9 +899,19 @@ High scores (>=0.7) are highlighted with a warning face; low scores
 :CUSTOM_ID: h:wiki-link-completion
 :END:
 
-Page titles can be completed from the MediaWiki prefixsearch API in two
-places: the minibuffer prompts of commands that take a page title, and
-=[[...]]= wiki links while editing a page.
+Page titles can be completed from the MediaWiki API in two places: the
+minibuffer prompts of commands that take a page title, and =[[...]]=
+wiki links while editing a page.
+
+Candidates come from two queries whose results are merged: a prefix
+search, which handles partially typed words (=Paul Ehr= offers =Paul
+Ehrlich=), and a title search, which finds pages whose title contains
+every typed word in any position (=Ehrlich= offers =Paul R. Ehrlich=,
+and so does =Paul Ehrlich=).  Prefix matches are listed first, then
+title-search matches, each in the API's relevance order.  The
+candidates are offered as returned, without being narrowed to those
+that start with the typed text, so they behave the same under any
+completion style.
 
 Every command that prompts for a page title (~wikipedia-open~,
 ~wikipedia-browse~, ~wikipedia-history~, ~wikipedia-sync-page~,
@@ -916,9 +927,9 @@ be entered verbatim, and the title at point remains the default.
 #+findex: wikipedia-completion-at-point
 When ~wikipedia-edit-mode~ is active ([[#h:page-editing][Page editing]]),
 typing inside a =[[...]]= wiki link triggers completion via
-~wikipedia-completion-at-point~.  The function queries the MediaWiki
-prefixsearch API for page titles matching what you have typed so far,
-and presents the results through the standard Emacs completion UI
+~wikipedia-completion-at-point~.  The function fetches page titles
+matching the link target typed so far, as described above, and
+presents the results through the standard Emacs completion UI
 (~completion-at-point~, typically triggered with =C-M-i= or =TAB=
 depending on your configuration).
 
@@ -928,10 +939,10 @@ you are typing the display text after the pipe (e.g., =[[Foo|some
 text=), completion does not trigger, since the display text is
 free-form.
 
-In both contexts, results are cached for five minutes per prefix to
-avoid redundant API calls.  The number of candidates per request is controlled by
-~wikipedia-completion-limit~ ([[#h:completion-options][Wiki link
-completion options]]).
+In both contexts, results are cached for five minutes per input to
+avoid redundant API calls.  The number of candidates fetched by each
+query is controlled by ~wikipedia-completion-limit~
+([[#h:completion-options][Title completion options]]).
 
 ** Transient menu
 :PROPERTIES:
