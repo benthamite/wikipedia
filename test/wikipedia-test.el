@@ -1484,6 +1484,19 @@
       (should (equal (try-completion "Paul" table) "Paul "))
       (should (equal (try-completion "R. Ehrlich" table) "R. Ehrlich")))))
 
+(ert-deftest completion-table/requires-every-typed-word ()
+  "Fuzzy API matches lacking one of the typed words are dropped."
+  (cl-letf (((symbol-function 'wikipedia-completion--fetch)
+             (lambda (_input)
+               '("Paul Erlich" "Ehrlich paul" "Erich Paulun" "Paul Ehrlich"
+                 "Aline Ehrlich" "Paul R. Ehrlich" "San Francisco Ballet"))))
+    (let ((table (wikipedia-completion--make-table)))
+      (should (equal (all-completions "ehrlich paul" table)
+                     '("Ehrlich paul" "Paul Ehrlich" "Paul R. Ehrlich")))
+      ;; A partially typed final word still matches.
+      (should (equal (all-completions "paul ehr" table)
+                     '("Ehrlich paul" "Paul Ehrlich" "Paul R. Ehrlich"))))))
+
 (ert-deftest completion-table/uses-minibuffer-input ()
   "When a style passes an empty prefix, the minibuffer contents drive the fetch."
   (let (fetched)

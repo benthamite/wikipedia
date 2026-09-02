@@ -908,10 +908,12 @@ search, which handles partially typed words (=Paul Ehr= offers =Paul
 Ehrlich=), and a title search, which finds pages whose title contains
 every typed word in any position (=Ehrlich= offers =Paul R. Ehrlich=,
 and so does =Paul Ehrlich=).  Prefix matches are listed first, then
-title-search matches, each in the API's relevance order.  The
-candidates are offered as returned, without being narrowed to those
-that start with the typed text, so they behave the same under any
-completion style.
+title-search matches, each in the API's relevance order.  Only titles
+containing every typed word (anywhere, ignoring case) are offered: the
+API's prefix search is fuzzy and also returns near misses such as
+=Erich Paulun= for =Ehrlich Paul=, which are dropped.  Candidates are
+not narrowed to those starting with the typed text, so they behave the
+same under any completion style.
 
 Every command that prompts for a page title (~wikipedia-open~,
 ~wikipedia-browse~, ~wikipedia-history~, ~wikipedia-sync-page~,

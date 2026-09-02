@@ -158,10 +158,11 @@ used when neither applies."
 (defun wikipedia-completion--make-table ()
   "Return a completion table of page titles relevant to the user's input.
 Unlike `completion-table-dynamic', the table does not narrow the API
-results to those starting with the typed text: the API already ranks
-them by relevance, and titles that merely contain the typed words
-(\"Ehrlich\" for \"Paul R. Ehrlich\") are wanted too.  Matching is
-case-insensitive."
+results to those starting with the typed text: titles that contain the
+typed words in any position (\"Ehrlich\" for \"Paul R. Ehrlich\") are
+wanted too.  A candidate is kept only if it contains every typed word,
+since the API's fuzzy matching also returns near misses such as
+\"Erich Paulun\" for \"Ehrlich Paul\".  Matching is case-insensitive."
   (lambda (string pred action)
     (cond
      ((eq action 'metadata)
@@ -170,11 +171,13 @@ case-insensitive."
       nil)
      (t
       (let* ((completion-ignore-case t)
-             (candidates (wikipedia-completion--fetch
-                          (wikipedia-completion--input string)))
-             (candidates (if pred
-                             (seq-filter pred candidates)
-                           candidates)))
+             (input (wikipedia-completion--input string))
+             (candidates (seq-filter
+                          (lambda (title)
+                            (and (wikipedia-completion--contains-words-p
+                                  title input)
+                                 (or (null pred) (funcall pred title))))
+                          (wikipedia-completion--fetch input))))
         (cond
          ((eq action t) candidates)
          ((eq action 'lambda)
@@ -186,6 +189,14 @@ case-insensitive."
             t)
            ((try-completion string candidates))
            (t string)))))))))
+
+(defun wikipedia-completion--contains-words-p (title input)
+  "Return non-nil if TITLE contains every whitespace-separated word of INPUT.
+Comparison ignores case, and a word may match anywhere in TITLE, so a
+partially typed final word still matches."
+  (let ((case-fold-search t))
+    (seq-every-p (lambda (word) (string-match-p (regexp-quote word) title))
+                 (split-string input "[[:space:]]+" t))))
 
 (provide 'wikipedia-completion)
 
