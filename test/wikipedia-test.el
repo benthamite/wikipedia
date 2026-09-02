@@ -1443,6 +1443,34 @@
 
 (require 'wikipedia-completion)
 
+(ert-deftest completion-read-page-title/uses-completion-table ()
+  "Reading a page title offers API-backed completion and keeps the default."
+  (let (seen-collection seen-default)
+    (cl-letf (((symbol-function 'wikipedia--page-title-at-point)
+               (lambda () "Alan Turing"))
+              ((symbol-function 'completing-read)
+               (lambda (_prompt collection &rest args)
+                 (setq seen-collection collection
+                       seen-default (nth 4 args))
+                 "Typed Title")))
+      (should (equal (wikipedia--read-page-title) "Typed Title"))
+      (should (functionp seen-collection))
+      (should (equal seen-default "Alan Turing"))
+      (should (equal (funcall seen-collection "" nil 'metadata)
+                     '(metadata (category . wikipedia-page)))))))
+
+(ert-deftest completion-read-page-title/prefix-drives-fetch ()
+  "Candidates offered for the typed text come from the prefix fetch."
+  (cl-letf (((symbol-function 'wikipedia--page-title-at-point) (lambda () nil))
+            ((symbol-function 'wikipedia-completion--fetch)
+             (lambda (prefix)
+               (when (equal prefix "Alan")
+                 '("Alan Turing" "Alan Watts"))))
+            ((symbol-function 'completing-read)
+             (lambda (_prompt collection &rest _args)
+               (car (all-completions "Alan" collection)))))
+    (should (equal (wikipedia--read-page-title) "Alan Turing"))))
+
 (ert-deftest completion-link-bounds/inside-link ()
   "Detect bounds when point is inside [[...]]."
   (with-temp-buffer

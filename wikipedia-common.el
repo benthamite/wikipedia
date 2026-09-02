@@ -12,6 +12,7 @@
 ;;; Code:
 
 (require 'wikipedia-adapter)
+(require 'wikipedia-completion)
 (require 'tabulated-list)
 
 ;;;; URL utilities
@@ -167,12 +168,18 @@ This function checks various contexts to find a page title."
 
 ;;;; Reading with defaults
 
+(defvar wikipedia--page-title-history nil
+  "Minibuffer history for page titles read by `wikipedia--read-page-title'.")
+
 (defun wikipedia--read-page-title ()
-  "Read a page title, defaulting to the title at point."
+  "Read a page title with completion, defaulting to the title at point.
+Candidates come from the MediaWiki prefix-search API as the user
+types.  Any input is accepted, so titles the API does not return
+can still be entered."
   (let ((default (wikipedia--page-title-at-point)))
-    (if default
-        (read-string (format "Page title (default %s): " default) nil nil default)
-      (read-string "Page title: "))))
+    (completing-read (format-prompt "Page title" default)
+                     (wikipedia-completion--make-table)
+                     nil nil nil 'wikipedia--page-title-history default)))
 
 (defun wikipedia--read-username ()
   "Read a username, defaulting to the user at point."

@@ -66,8 +66,9 @@ The package is organized around several core workflows:
   templates, produce edit summaries from diffs, and score watchlist
   changes by review priority ([[#h:ai-commands][AI commands]]).
 
-- *Wiki link completion*: get title suggestions from the MediaWiki API
-  as you type inside =[[...]]= links ([[#h:wiki-link-completion][Wiki link completion]]).
+- *Title completion*: get title suggestions from the MediaWiki API as
+  you type, both in minibuffer page-title prompts and inside =[[...]]=
+  links ([[#h:wiki-link-completion][Title completion]]).
 
 All commands are accessible through a unified transient menu
 ([[#h:transient-menu][Transient menu]]).
@@ -277,7 +278,10 @@ will prompt you to select a site if no session is active.
 The command ~wikipedia-open~ opens a Wikipedia page for editing in a
 =mediawiki-mode= buffer.  When called interactively, it prompts for the
 page title, defaulting to the title at point if available (for example,
-when invoked from a watchlist or history buffer).
+when invoked from a watchlist or history buffer).  The prompt offers
+completion from the MediaWiki API as you type ([[#h:wiki-link-completion][Title
+completion]]), so a few characters are usually enough to select the
+page; input that matches no candidate is still accepted.
 
 The command ~wikipedia-publish~ saves the current buffer's content back
 to the wiki.  It prompts for an edit summary in the minibuffer.  When
@@ -303,7 +307,7 @@ source.  The command is also available from the transient menu
 The minor mode ~wikipedia-edit-mode~ provides additional keybindings and
 completion when editing a wiki page.  It displays =WP= in the mode line
 lighter, registers ~wikipedia-completion-at-point~ for wiki link
-completion ([[#h:wiki-link-completion][Wiki link completion]]), and adds
+completion ([[#h:wiki-link-completion][Title completion]]), and adds
 the following bindings:
 
 | Key       | Command                    | Description               |
@@ -889,10 +893,25 @@ In the watchlist buffer:
 High scores (>=0.7) are highlighted with a warning face; low scores
 (<=0.3) are dimmed.
 
-** Wiki link completion
+** Title completion
 :PROPERTIES:
 :CUSTOM_ID: h:wiki-link-completion
 :END:
+
+Page titles can be completed from the MediaWiki prefixsearch API in two
+places: the minibuffer prompts of commands that take a page title, and
+=[[...]]= wiki links while editing a page.
+
+Every command that prompts for a page title (~wikipedia-open~,
+~wikipedia-browse~, ~wikipedia-history~, ~wikipedia-sync-page~,
+~wikipedia-watchlist-watch~, ~wikipedia-watchlist-unwatch~,
+~wikipedia-xtools-page-stats~, and ~wikipedia-xtools-top-editors~)
+reads it with ~completing-read~.  Candidates matching the text typed so
+far are fetched from the API, so the title need not be typed in full,
+and the completion UI you normally use (the default minibuffer,
+=vertico=, =ivy=, and so on) applies.  Matching ignores case, so
+=iphon= offers =iPhone=.  A match is not required: any title can still
+be entered verbatim, and the title at point remains the default.
 
 #+findex: wikipedia-completion-at-point
 When ~wikipedia-edit-mode~ is active ([[#h:page-editing][Page editing]]),
@@ -909,8 +928,8 @@ you are typing the display text after the pipe (e.g., =[[Foo|some
 text=), completion does not trigger, since the display text is
 free-form.
 
-Results are cached for five minutes per prefix to avoid redundant API
-calls.  The number of candidates per request is controlled by
+In both contexts, results are cached for five minutes per prefix to
+avoid redundant API calls.  The number of candidates per request is controlled by
 ~wikipedia-completion-limit~ ([[#h:completion-options][Wiki link
 completion options]]).
 
