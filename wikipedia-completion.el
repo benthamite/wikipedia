@@ -82,34 +82,36 @@ matches nothing while \"paul\" does."
 
 (defun wikipedia-completion--generator-titles (generator-params)
   "Run a query with GENERATOR-PARAMS and return display titles in rank order.
-The API returns pages in arbitrary order with an `index' attribute
-giving the generator's ranking, so pages are sorted by that attribute.
-Titles are taken from displaytitle so that titles like \"iPhone\" keep
-their intended capitalization.  Returns nil when the query matches
-nothing, in which case the API helper returns a non-list value
-instead of a parsed query element."
-  (let* ((result (wp--api-call
-                  "query"
-                  (append generator-params
-                          (list (cons "prop" "info")
-                                (cons "inprop" "displaytitle")))))
-         (pages (and (consp result)
-                     (cddr (assq 'pages (cddr result)))))
-         (ranked (sort (mapcar #'cadr pages)
+The API returns pages keyed by page ID in arbitrary order, each with an
+`index' field giving the generator's ranking, so pages are sorted by
+that field.  Titles are taken from displaytitle so that titles like
+\"iPhone\" keep their intended capitalization.  Returns nil when the
+query matches nothing, in which case the response carries no pages."
+  (let* ((response (wp--api-call
+                    "query"
+                    (append generator-params
+                            (list (cons "prop" "info")
+                                  (cons "inprop" "displaytitle")))))
+         (pages (mapcar #'cdr (alist-get 'pages (alist-get 'query response))))
+         (ranked (sort pages
                        (lambda (a b)
-                         (< (string-to-number (or (cdr (assq 'index a)) "0"))
-                            (string-to-number (or (cdr (assq 'index b)) "0")))))))
+                         (< (wikipedia-completion--rank a)
+                            (wikipedia-completion--rank b))))))
     (mapcar #'wikipedia-completion--display-title ranked)))
 
-(defun wikipedia-completion--display-title (attrs)
-  "Extract the best title from page ATTRS.
+(defun wikipedia-completion--rank (page)
+  "Return the generator ranking of PAGE, or 0 when it carries none."
+  (or (alist-get 'index page) 0))
+
+(defun wikipedia-completion--display-title (page)
+  "Extract the best title from PAGE, a page alist.
 Prefer the displaytitle (which preserves intentional capitalization
 like \"iPhone\"), falling back to the canonical title.  The
 displaytitle is HTML: markup such as italics is stripped and
 character entities such as \"&amp;\" are decoded, so that \"AT&T\" is
 offered as such rather than as \"AT&amp;T\"."
-  (let ((display (cdr (assq 'displaytitle attrs)))
-        (canonical (cdr (assq 'title attrs))))
+  (let ((display (alist-get 'displaytitle page))
+        (canonical (alist-get 'title page)))
     (if display
         (mm-url-decode-entities-string
          (replace-regexp-in-string "<[^>]+>" "" display))

@@ -4,7 +4,7 @@
 
 ;; Author: Pablo Stafforini
 ;; Version: 0.4.0
-;; Package-Requires: ((emacs "29.1") (mediawiki "2.4.9"))
+;; Package-Requires: ((emacs "29.1") (mediawiki "3.0.0"))
 ;; Keywords: wiki, wikipedia, mediawiki
 ;; URL: https://github.com/pablostafforini/wikipedia.el
 

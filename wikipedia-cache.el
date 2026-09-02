@@ -99,7 +99,7 @@ SITE is a `mediawiki-site-alist' name."
     (format "%s?%s" api-url
             (url-build-query-string
              `(("action" "query")
-               ("format" "xml")
+               ("format" "json")
                ("titles" ,title)
                ("prop" "revisions")
                ("rvprop" "content")
@@ -111,20 +111,12 @@ SITE is a `mediawiki-site-alist' name."
   "Parse revision content from async response in current buffer.
 Returns the wikitext content or nil."
   (goto-char (point-min))
-  (when (re-search-forward "\n\n" nil t)
-    (let* ((xml (xml-parse-region (point) (point-max)))
-           (api (car xml))
-           (query (assq 'query (cddr api)))
-           (pages (assq 'pages (cddr query)))
-           (page (car (cddr pages)))
-           (revisions (assq 'revisions (cddr page)))
-           (rev (car (cddr revisions)))
-           (slots (assq 'slots (cddr rev)))
-           (slot (assq 'slot (cddr slots))))
-      (when slot
-        (let ((content (car (last slot))))
-          (when (stringp content)
-            content))))))
+  (when (re-search-forward "\r?\n\r?\n" nil t)
+    (let* ((response (wp--parse-json
+                      (buffer-substring-no-properties (point) (point-max))))
+           (rev (car (alist-get 'revisions (wp--response-page response))))
+           (content (wp--extract-revision-content rev)))
+      (and (stringp content) content))))
 
 (defvar wikipedia--revision-fetch-max-retries 3
   "Maximum retries for rate-limited async revision fetches.")

@@ -137,13 +137,14 @@ The \"en\" site is active, so bare revision IDs key under
 ;;; wp--parse-revision
 
 (ert-deftest wp-parse-revision/basic ()
-  "Parse a typical revision XML element."
-  (let* ((rev '(rev ((revid . "12345")
-                     (parentid . "12344")
-                     (timestamp . "2024-01-15T10:30:00Z")
-                     (user . "ExampleUser")
-                     (comment . "Fixed typo")
-                     (size . "5432"))))
+  "Parse a typical revision object.
+The API returns numbers as JSON numbers, not strings."
+  (let* ((rev '((revid . 12345)
+                (parentid . 12344)
+                (timestamp . "2024-01-15T10:30:00Z")
+                (user . "ExampleUser")
+                (comment . "Fixed typo")
+                (size . 5432)))
          (parsed (wp--parse-revision rev)))
     (should (= (alist-get 'revid parsed) 12345))
     (should (= (alist-get 'parentid parsed) 12344))
@@ -154,23 +155,31 @@ The \"en\" site is active, so bare revision IDs key under
 
 (ert-deftest wp-parse-revision/missing-comment ()
   "Missing comment defaults to empty string."
-  (let* ((rev '(rev ((revid . "1") (timestamp . "2024-01-01T00:00:00Z")
-                     (user . "Bot") (size . "100"))))
+  (let* ((rev '((revid . 1) (timestamp . "2024-01-01T00:00:00Z")
+                (user . "Bot") (size . 100)))
          (parsed (wp--parse-revision rev)))
     (should (equal (alist-get 'comment parsed) ""))))
 
 (ert-deftest wp-parse-revision/minor-edit ()
-  "Minor flag is truthy when present."
-  (let* ((rev '(rev ((revid . "1") (minor . "")
-                     (timestamp . "2024-01-01T00:00:00Z")
-                     (user . "User") (size . "100"))))
+  "Minor flag is truthy when present.
+The API marks a boolean flag with an empty string, which is non-nil
+in Lisp, and omits the field entirely when the flag is unset."
+  (let* ((rev '((revid . 1) (minor . "")
+                (timestamp . "2024-01-01T00:00:00Z")
+                (user . "User") (size . 100)))
          (parsed (wp--parse-revision rev)))
     (should (alist-get 'minor parsed))))
 
+(ert-deftest wp-parse-revision/not-minor ()
+  "A revision without the minor flag parses as not minor."
+  (let* ((rev '((revid . 1) (user . "User") (size . 100)))
+         (parsed (wp--parse-revision rev)))
+    (should (null (alist-get 'minor parsed)))))
+
 (ert-deftest wp-parse-revision/no-parent ()
   "First revision of a page has nil parentid."
-  (let* ((rev '(rev ((revid . "1") (timestamp . "2024-01-01T00:00:00Z")
-                     (user . "Creator") (size . "500"))))
+  (let* ((rev '((revid . 1) (timestamp . "2024-01-01T00:00:00Z")
+                (user . "Creator") (size . 500)))
          (parsed (wp--parse-revision rev)))
     (should (null (alist-get 'parentid parsed)))))
 
@@ -178,11 +187,11 @@ The \"en\" site is active, so bare revision IDs key under
 
 (ert-deftest wp-parse-watchlist-entry/basic ()
   "Parse a typical watchlist entry."
-  (let* ((entry '(item ((title . "Example page")
-                        (revid . "67890") (old_revid . "67889")
-                        (timestamp . "2024-03-01T14:00:00Z")
-                        (user . "Editor") (comment . "Updated section")
-                        (oldlen . "1000") (newlen . "1050"))))
+  (let* ((entry '((title . "Example page")
+                  (revid . 67890) (old_revid . 67889)
+                  (timestamp . "2024-03-01T14:00:00Z")
+                  (user . "Editor") (comment . "Updated section")
+                  (oldlen . 1000) (newlen . 1050)))
          (parsed (wp--parse-watchlist-entry entry)))
     (should (equal (alist-get 'title parsed) "Example page"))
     (should (= (alist-get 'revid parsed) 67890))
@@ -194,11 +203,11 @@ The \"en\" site is active, so bare revision IDs key under
 
 (ert-deftest wp-parse-contrib-entry/basic ()
   "Parse a typical contribution entry."
-  (let* ((entry '(item ((revid . "111") (parentid . "110")
-                        (title . "Some Article")
-                        (timestamp . "2024-02-20T08:15:00Z")
-                        (comment . "Added references")
-                        (sizediff . "250"))))
+  (let* ((entry '((revid . 111) (parentid . 110)
+                  (title . "Some Article")
+                  (timestamp . "2024-02-20T08:15:00Z")
+                  (comment . "Added references")
+                  (sizediff . 250)))
          (parsed (wp--parse-contrib-entry entry)))
     (should (= (alist-get 'revid parsed) 111))
     (should (= (alist-get 'parentid parsed) 110))
@@ -207,21 +216,21 @@ The \"en\" site is active, so bare revision IDs key under
 
 (ert-deftest wp-parse-contrib-entry/negative-sizediff ()
   "Parse a contribution with negative size diff."
-  (let* ((entry '(item ((revid . "222") (title . "Article")
-                        (sizediff . "-100"))))
+  (let* ((entry '((revid . 222) (title . "Article")
+                  (sizediff . -100)))
          (parsed (wp--parse-contrib-entry entry)))
     (should (= (alist-get 'sizediff parsed) -100))))
 
 ;;; wp--extract-revision-content
 
 (ert-deftest wp-extract-revision-content/basic ()
-  "Extract wikitext from a typical revision element."
-  (let ((rev '(rev ((revid . "123"))
-               (slots nil
-                 (slot ((contentmodel . "wikitext")
-                        (contentformat . "text/x-wiki")
-                        (slot . "main"))
-                   "== Hello ==\nThis is wikitext.")))))
+  "Extract wikitext from a revision object.
+The slot's text is under the `*' key in the API's default output
+format, not under `content'."
+  (let ((rev '((revid . 123)
+               (slots . ((main . ((contentmodel . "wikitext")
+                                  (contentformat . "text/x-wiki")
+                                  (* . "== Hello ==\nThis is wikitext."))))))))
     (should (equal (wp--extract-revision-content rev)
                    "== Hello ==\nThis is wikitext."))))
 
@@ -230,52 +239,68 @@ The \"en\" site is active, so bare revision IDs key under
   (should (null (wp--extract-revision-content nil))))
 
 (ert-deftest wp-extract-revision-content/no-slots ()
-  "Return nil when slots element is missing."
-  (should (null (wp--extract-revision-content '(rev ((revid . "123")))))))
+  "Return nil when the revision carries no slots."
+  (should (null (wp--extract-revision-content '((revid . 123))))))
 
-;;; wp--extract-preview-html
+;;; wp--response-page
 
-(ert-deftest wp-extract-preview-html/string-child ()
-  "Extract HTML from text element with string child."
-  (let ((text '(text ((xml:space . "preserve")) "<p>Hello</p>")))
-    (should (equal (wp--extract-preview-html text) "<p>Hello</p>"))))
+(ert-deftest wp-response-page/keyed-by-page-id ()
+  "Pages arrive keyed by page ID, so the page is the entry's value."
+  (let* ((page '((title . "Emacs") (revisions . (((revid . 7))))))
+         (response `((query . ((pages . ((,(intern "18933234") . ,page))))))))
+    (should (equal (alist-get 'title (wp--response-page response)) "Emacs"))))
 
-(ert-deftest wp-extract-preview-html/nil ()
-  "Return nil for nil input."
-  (should (null (wp--extract-preview-html nil))))
+(ert-deftest wp-response-page/missing ()
+  "A response with no pages yields nil."
+  (should (null (wp--response-page '((batchcomplete . ""))))))
 
-;;; wp--extract-diff-content
+;;; wp--preview
 
-(ert-deftest wp-extract-diff-content/with-body ()
-  "Extract diff content string from body element children."
-  (let ((diff-body '((body nil "<tr>diff rows</tr>"))))
-    (should (equal (wp--extract-diff-content diff-body)
-                   "<tr>diff rows</tr>"))))
+(ert-deftest wp-preview/extracts-html ()
+  "Preview HTML comes from the `*' key of the parse text object."
+  (wikipedia-test--with-site
+    (cl-letf (((symbol-function 'mediawiki-api-call)
+               (lambda (&rest _)
+                 '((parse . ((title . "Test") (pageid . 1)
+                             (text . ((* . "<p>Hello</p>")))))))))
+      (should (equal (wp--preview "Test" "hello") "<p>Hello</p>")))))
 
-(ert-deftest wp-extract-diff-content/fallback ()
-  "Fall back to last element when no body element."
-  (should (equal (wp--extract-diff-content '("the diff content"))
-                 "the diff content")))
+;;; wp--compare-revisions
 
-(ert-deftest wp-extract-diff-content/nil ()
-  "Return nil for nil input."
-  (should (null (wp--extract-diff-content nil))))
+(ert-deftest wp-compare-revisions/extracts-body ()
+  "The diff body is under the `*' key of the compare object."
+  (wikipedia-test--with-site
+    (cl-letf (((symbol-function 'mediawiki-api-call)
+               (lambda (&rest _)
+                 '((compare . ((fromrevid . 1) (torevid . 2)
+                               (* . "<tr>diff rows</tr>")))))))
+      (should (equal (wp--compare-revisions 1 2) "<tr>diff rows</tr>")))))
 
-;;; wp--find-token-in-tree
+;;; Token retrieval
 
-(ert-deftest wp-find-token-in-tree/direct ()
-  "Find token at top level."
-  (should (equal (wp--find-token-in-tree '(tokens ((csrftoken . "abc+\\"))))
-                 "abc+\\")))
+(ert-deftest wp-get-csrf-token/reads-query-tokens ()
+  "The CSRF token is read from the tokens object under `query'."
+  (wikipedia-test--with-site
+    (cl-letf (((symbol-function 'mediawiki-api-call)
+               (lambda (&rest _)
+                 '((batchcomplete . "")
+                   (query . ((tokens . ((csrftoken . "abc+\\")))))))))
+      (should (equal (wp--get-csrf-token "en") "abc+\\")))))
 
-(ert-deftest wp-find-token-in-tree/nested ()
-  "Find token nested in XML tree."
-  (let ((tree '(api nil (query nil (tokens ((csrftoken . "mytoken+\\")))))))
-    (should (equal (wp--find-token-in-tree tree) "mytoken+\\"))))
+(ert-deftest wp-get-csrf-token/errors-when-absent ()
+  "A response without a token is an error rather than a nil token."
+  (wikipedia-test--with-site
+    (cl-letf (((symbol-function 'mediawiki-api-call)
+               (lambda (&rest _) '((batchcomplete . "")))))
+      (should-error (wp--get-csrf-token "en")))))
 
-(ert-deftest wp-find-token-in-tree/not-found ()
-  "Return nil when token is absent."
-  (should (null (wp--find-token-in-tree '(api nil (query nil))))))
+(ert-deftest wp-get-watch-token/falls-back-to-csrf ()
+  "A wiki that issues no watch token is served by the CSRF token."
+  (wikipedia-test--with-site
+    (cl-letf (((symbol-function 'mediawiki-api-call)
+               (lambda (&rest _)
+                 '((query . ((tokens . ((csrftoken . "csrf+\\")))))))))
+      (should (equal (wp--get-watch-token "en") "csrf+\\")))))
 
 ;;; wp--batch-titles
 
@@ -400,7 +425,7 @@ The \"en\" site is active, so bare revision IDs key under
     (let ((url (wikipedia--build-revision-api-url "en" "Test Page" 12345)))
       (should (string-match-p "api\\.php" url))
       (should (string-match-p "action=query" url))
-      (should (string-match-p "format=xml" url))
+      (should (string-match-p "format=json" url))
       (should (string-match-p "rvstartid=12345" url))
       (should (string-match-p "rvendid=12345" url)))))
 
@@ -1527,6 +1552,26 @@ Spanish wiki is never opened or synced against the English one."
     (should-not (wikipedia--revision-fetch-retry-delay
                  '(:error (error http 500))))))
 
+(ert-deftest parse-async-revision-response/reads-json ()
+  "The async fetch reads wikitext from the live response shape."
+  (with-temp-buffer
+    (insert "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n"
+            "{\"batchcomplete\":\"\",\"query\":{\"pages\":{\"18933234\":"
+            "{\"pageid\":18933234,\"ns\":0,\"title\":\"Emacs\",\"revisions\":"
+            "[{\"revid\":1371584339,\"parentid\":1371000000,\"slots\":{\"main\":"
+            "{\"contentmodel\":\"wikitext\",\"contentformat\":\"text/x-wiki\","
+            "\"*\":\"'''Emacs''' is a text editor.\"}}}]}}}}")
+    (should (equal (wikipedia--parse-async-revision-response)
+                   "'''Emacs''' is a text editor."))))
+
+(ert-deftest parse-async-revision-response/missing-page ()
+  "A response without the requested revision yields nil, not an error."
+  (with-temp-buffer
+    (insert "HTTP/1.1 200 OK\r\n\r\n"
+            "{\"batchcomplete\":\"\",\"query\":{\"pages\":{\"-1\":"
+            "{\"ns\":0,\"title\":\"Nonexistent\",\"missing\":\"\"}}}}")
+    (should-not (wikipedia--parse-async-revision-response))))
+
 (ert-deftest revision-fetch-callback/retries-rate-limit-without-failing ()
   "HTTP 429 schedules a retry without firing pending callbacks.
 The retry carries the site the fetch was started on, so switching
@@ -1708,19 +1753,30 @@ sites between attempts does not redirect it."
 (ert-deftest api-call-async/http-200-with-api-error-fails ()
   "A MediaWiki error carried in an HTTP 200 body is not a success."
   (with-temp-buffer
-    (insert "HTTP/1.1 200 OK\r\nContent-Type: text/xml\r\n\r\n"
-            "<?xml version=\"1.0\"?><api><error code=\"badtoken\" info=\"Invalid CSRF token.\" /></api>")
+    (insert "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n"
+            "{\"error\":{\"code\":\"badtoken\",\"info\":\"Invalid CSRF token.\"}}")
     (should-not (wp--async-response-success-p "edit"))))
 
 (ert-deftest api-call-async/http-200-without-error-succeeds ()
   (with-temp-buffer
     (insert "HTTP/1.1 200 OK\r\n\r\n"
-            "<?xml version=\"1.0\"?><api><setnotificationtimestamp /></api>")
+            "{\"setnotificationtimestamp\":{\"result\":\"Success\"}}")
     (should (wp--async-response-success-p "setnotificationtimestamp"))))
+
+(ert-deftest api-call-async/empty-object-succeeds ()
+  "An empty JSON object is a valid response, not a failure."
+  (with-temp-buffer
+    (insert "HTTP/1.1 200 OK\r\n\r\n{}")
+    (should (wp--async-response-success-p "logout"))))
+
+(ert-deftest api-call-async/unparsable-body-fails ()
+  (with-temp-buffer
+    (insert "HTTP/1.1 200 OK\r\n\r\n<html>gateway error</html>")
+    (should-not (wp--async-response-success-p "edit"))))
 
 (ert-deftest api-call-async/non-2xx-fails ()
   (with-temp-buffer
-    (insert "HTTP/1.1 500 Internal Server Error\r\n\r\n<api />")
+    (insert "HTTP/1.1 500 Internal Server Error\r\n\r\n{}")
     (should-not (wp--async-response-success-p "edit"))))
 
 (ert-deftest get-watchlist-titles/follows-continuation ()
@@ -1730,22 +1786,26 @@ sites between attempts does not redirect it."
       (cl-letf (((symbol-function 'wp--api-post)
                  (lambda (_site _action params)
                    (push params requests)
-                   ;; Mirrors the live XML shape: watchlistraw sits
-                   ;; directly under <api>, beside <continue>.
+                   ;; Mirrors the live shape: watchlistraw is returned
+                   ;; at the top level, beside continue.
                    (if (assoc "wrcontinue" params)
-                       '(api nil (watchlistraw nil (wr ((title . "C")))))
-                     '(api nil
-                           (continue ((wrcontinue . "0|C") (continue . "-||")))
-                           (watchlistraw nil
-                                         (wr ((title . "A")))
-                                         (wr ((title . "B")))))))))
+                       '((watchlistraw . (((ns . 0) (title . "C")))))
+                     '((continue . ((wrcontinue . "0|C") (continue . "-||")))
+                       (watchlistraw . (((ns . 0) (title . "A"))
+                                        ((ns . 0) (title . "B")))))))))
         (should (equal (wp--get-watchlist-titles) '("A" "B" "C")))
         (should (= (length requests) 2))
         (should (equal (cdr (assoc "wrcontinue" (car requests))) "0|C"))
         (should (equal (cdr (assoc "list" (car requests))) "watchlistraw"))))))
 
 (ert-deftest continue-params/nil-without-continue ()
-  (should-not (wp--continue-params '(api nil (query nil)))))
+  (should-not (wp--continue-params '((batchcomplete . "")))))
+
+(ert-deftest continue-params/stringifies-values ()
+  "Continuation values are sent back as strings, whatever their type."
+  (should (equal (wp--continue-params
+                  '((continue . ((rvcontinue . 20240101) (continue . "-||")))))
+                 '(("rvcontinue" . "20240101") ("continue" . "-||")))))
 
 (ert-deftest xtools-display-top-editors/handles-vector-and-nested-timestamps ()
   "Top editors from `json-read' are a vector with nested edit objects."
@@ -1950,22 +2010,34 @@ sites between attempts does not redirect it."
       (should (equal (cdr (assoc "generator" params)) "search")))))
 
 (ert-deftest completion-generator-titles/no-results ()
-  "A query matching nothing, for which the API helper returns t, yields nil."
-  (cl-letf (((symbol-function 'wp--api-call) (lambda (&rest _) t)))
+  "A query matching nothing carries no pages and yields nil."
+  (cl-letf (((symbol-function 'wp--api-call)
+             (lambda (&rest _) '((batchcomplete . "")))))
     (should-not (wikipedia-completion--generator-titles nil))))
 
 (ert-deftest completion-generator-titles/sorted-by-index ()
-  "Pages are returned in the generator's ranking order, not API order."
+  "Pages are returned in the generator's ranking order, not API order.
+The ranking index arrives as a number."
   (cl-letf (((symbol-function 'wp--api-call)
              (lambda (&rest _)
-               '(query nil
-                       (pages nil
-                              (page ((title . "Bob Ehrlich") (index . "3")))
-                              (page ((title . "Ehrlich") (index . "1")))
-                              (page ((title . "IPhone") (index . "2")
-                                     (displaytitle . "<i>iPhone</i>"))))))))
+               `((query
+                  . ((pages
+                      . ((,(intern "3") . ((title . "Bob Ehrlich") (index . 3)))
+                         (,(intern "1") . ((title . "Ehrlich") (index . 1)))
+                         (,(intern "2") . ((title . "IPhone") (index . 2)
+                                           (displaytitle . "<i>iPhone</i>")))))))))))
     (should (equal (wikipedia-completion--generator-titles nil)
                    '("Ehrlich" "iPhone" "Bob Ehrlich")))))
+
+(ert-deftest completion-generator-titles/decodes-entities ()
+  "A displaytitle carrying entities is offered decoded."
+  (cl-letf (((symbol-function 'wp--api-call)
+             (lambda (&rest _)
+               `((query
+                  . ((pages
+                      . ((,(intern "1") . ((title . "AT&T") (index . 1)
+                                           (displaytitle . "AT&amp;T")))))))))))
+    (should (equal (wikipedia-completion--generator-titles nil) '("AT&T")))))
 
 (ert-deftest completion-link-bounds/inside-link ()
   "Detect bounds when point is inside [[...]]."
@@ -2009,10 +2081,12 @@ sites between attempts does not redirect it."
                (lambda (_action _params)
                  (cl-incf call-count)
                  ;; Return a fake generator+info query result.
-                 '(query nil
-                   (pages nil
-                     (page ((title . "Foo") (displaytitle . "Foo")))
-                     (page ((title . "Foobar") (displaytitle . "Foobar"))))))))
+                 `((query
+                    . ((pages
+                        . ((,(intern "1") . ((title . "Foo") (index . 1)
+                                             (displaytitle . "Foo")))
+                           (,(intern "2") . ((title . "Foobar") (index . 2)
+                                             (displaytitle . "Foobar")))))))))))
       (let ((r1 (wikipedia-completion--fetch "Fo"))
             (r2 (wikipedia-completion--fetch "Fo")))
         (should (equal r1 '("Foo" "Foobar")))
