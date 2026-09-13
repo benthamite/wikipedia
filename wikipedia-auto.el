@@ -53,11 +53,6 @@ The message reports the number of watchlist entries found."
 
 ;;;; Core logic
 
-(defun wikipedia-auto-update--logged-in-p ()
-  "Return non-nil if a wiki session is active.
-Checks without prompting the user."
-  (or wp--current-site (bound-and-true-p mediawiki-site)))
-
 (defun wikipedia-auto-update--scoring-p ()
   "Return non-nil if AI scoring is currently in progress."
   (and (fboundp 'wikipedia-ai-review--active-p)
@@ -66,12 +61,14 @@ Checks without prompting the user."
 (defun wikipedia-auto-update--tick ()
   "Timer callback: refresh the watchlist in the background.
 Skips the update if not logged in or if AI scoring is in progress."
-  (when (and (wikipedia-auto-update--logged-in-p)
+  (when (and (wp--active-site)
              (not (wikipedia-auto-update--scoring-p)))
-    (condition-case err
-        (wikipedia-auto-update--refresh)
-      (error
-       (message "wikipedia-auto-update: %s" (error-message-string err))))))
+    (let ((wp--allow-login nil))
+      (condition-case err
+          (wikipedia-auto-update--refresh)
+        (wp-login-required nil)
+        (error
+         (message "wikipedia-auto-update: %s" (error-message-string err)))))))
 
 (defun wikipedia-auto-update--refresh ()
   "Refresh the watchlist buffer, creating it if needed.

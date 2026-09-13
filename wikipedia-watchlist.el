@@ -119,6 +119,7 @@ and can typically be skipped during review.")
 (defun wikipedia-watchlist-refresh ()
   "Refresh the watchlist."
   (interactive)
+  (wp--ensure-logged-in)
   ;; 500 is the MediaWiki API maximum for list queries
   (let ((entries (wp--get-watchlist 500)))
     (setq wikipedia-watchlist--site (wp--canonical-site))

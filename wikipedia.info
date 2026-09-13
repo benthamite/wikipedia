@@ -373,7 +373,13 @@ When called interactively, it prompts for a site name from those
 configured in ‘mediawiki-site-alist’.  You must call this command (or
 let it be called implicitly) before using any other ‘wikipedia.el’
 commands.  Most commands call ‘wp--ensure-logged-in’ internally, which
-will prompt you to select a site if no session is active.
+checks authentication with the server and calls ‘wikipedia-login’ when
+the session has expired.  It prompts for a site only when none is
+selected.  Explicit login always authenticates, even for an already
+selected site.  Session checks preserve the wiki associated with an
+existing editing buffer.  Background watchlist updates skip
+unauthenticated sessions without prompting; opening or refreshing the
+watchlist interactively logs in as needed.
 
 
 File: wikipedia.info,  Node: Page editing,  Next: Preview,  Prev: Session management,  Up: Commands
@@ -1257,41 +1263,41 @@ Node: AI configuration8805
 Node: Title completion (1)11794
 Node: Commands12378
 Node: Session management12763
-Node: Page editing13315
-Node: Preview15575
-Node: Draft management16550
-Node: Watchlist18046
-Node: Navigation18903
-Node: Actions19574
-Node: Unread tracking20332
-Node: Managing watched pages20945
-Node: Full keybinding reference21394
-Node: Revision history23237
-Node: Viewing and comparing revisions23781
-Node: Full keybinding reference (1)24806
-Node: User inspection26343
-Node: Contribution actions27011
-Node: User page and profile commands27845
-Node: Sending thanks28611
-Node: Full keybinding reference (2)29055
-Node: XTools statistics30589
-Node: User statistics31166
-Node: Page statistics31973
-Node: Synchronization and local mirror32577
-Node: Synchronizing pages33088
-Node: Browsing the local mirror34684
-Node: Local revision history36091
-Node: Database management37292
-Node: Diff follow mode37807
-Node: AI commands39151
-Node: Citation generation39507
-Node: Edit summary generation40146
-Node: Watchlist review41125
-Node: Title completion42584
-Node: Transient menu45426
-Node: Indices46769
-Node: Function index46905
-Node: Variable index53811
+Node: Page editing13707
+Node: Preview15967
+Node: Draft management16942
+Node: Watchlist18438
+Node: Navigation19295
+Node: Actions19966
+Node: Unread tracking20724
+Node: Managing watched pages21337
+Node: Full keybinding reference21786
+Node: Revision history23629
+Node: Viewing and comparing revisions24173
+Node: Full keybinding reference (1)25198
+Node: User inspection26735
+Node: Contribution actions27403
+Node: User page and profile commands28237
+Node: Sending thanks29003
+Node: Full keybinding reference (2)29447
+Node: XTools statistics30981
+Node: User statistics31558
+Node: Page statistics32365
+Node: Synchronization and local mirror32969
+Node: Synchronizing pages33480
+Node: Browsing the local mirror35076
+Node: Local revision history36483
+Node: Database management37684
+Node: Diff follow mode38199
+Node: AI commands39543
+Node: Citation generation39899
+Node: Edit summary generation40538
+Node: Watchlist review41517
+Node: Title completion42976
+Node: Transient menu45818
+Node: Indices47161
+Node: Function index47297
+Node: Variable index54203
 
 End Tag Table
 

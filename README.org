@@ -276,7 +276,12 @@ When called interactively, it prompts for a site name from those
 configured in ~mediawiki-site-alist~.  You must call this command (or
 let it be called implicitly) before using any other =wikipedia.el=
 commands.  Most commands call ~wp--ensure-logged-in~ internally, which
-will prompt you to select a site if no session is active.
+checks authentication with the server and calls ~wikipedia-login~ when
+the session has expired.  It prompts for a site only when none is selected.
+Explicit login always authenticates, even for an already selected site.
+Session checks preserve the wiki associated with an existing editing buffer.
+Background watchlist updates skip unauthenticated sessions without prompting;
+opening or refreshing the watchlist interactively logs in as needed.
 
 ** Page editing
 :PROPERTIES:

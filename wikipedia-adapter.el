@@ -34,6 +34,8 @@
 
 (declare-function mediawiki-make-api-url "mediawiki-api")
 (declare-function url-http-post "mediawiki-http")
+(declare-function mediawiki-do-login "mediawiki-auth")
+(declare-function wikipedia-login "wikipedia-page")
 
 ;; Dynamic variables from url.el used in `wp--api-call-async'
 (defvar url-request-method)
@@ -43,12 +45,20 @@
 (defvar wp--current-site nil
   "The currently active wiki site name.")
 
+(defvar wp--allow-login t
+  "Whether session checks may initiate login.
+Background jobs bind this to nil to avoid prompting for credentials.")
+
+(define-error 'wp-login-required "Wiki login required" 'user-error)
+
 (defun wp--login (site)
   "Establish a session with SITE.
 SITE should be a site name configured in `mediawiki-site-alist'."
-  (save-window-excursion
-    (mediawiki-site site))
-  (setq wp--current-site site))
+  (mediawiki-do-login site)
+  (unless (wp--logged-in-p site)
+    (signal 'wp-login-required (list site)))
+  (setq wp--current-site site
+        mediawiki-site site))
 
 (defun wp--api-call (action params)
   "Make an API call with ACTION and PARAMS.
@@ -253,16 +263,33 @@ Returns the parsed HTML as a string."
      (t ""))))
 
 (defun wp--ensure-logged-in ()
-  "Ensure we have an active session, prompting for login if needed.
+  "Verify authentication with the server, logging in if needed.
 Also propagates the site name to the buffer-local `mediawiki-site'
-so that `mediawiki-save' and other mediawiki.el functions find it."
-  (unless (or wp--current-site (bound-and-true-p mediawiki-site))
-    (save-window-excursion
-      (call-interactively #'mediawiki-site)))
-  (when (bound-and-true-p mediawiki-site)
-    (setq wp--current-site mediawiki-site))
-  (when (and wp--current-site (not mediawiki-site))
-    (setq mediawiki-site wp--current-site)))
+so that `mediawiki-save' and other mediawiki.el functions find it.
+Signals `wp-login-required' instead of prompting when `wp--allow-login'
+is nil.  Network and API errors propagate without attempting login."
+  (let ((site (or (bound-and-true-p mediawiki-site) wp--current-site)))
+    (unless (and site (wp--logged-in-p site))
+      (unless wp--allow-login
+        (signal 'wp-login-required (list site)))
+      (require 'wikipedia-page)
+      (if site
+          (wikipedia-login site)
+        (call-interactively #'wikipedia-login))
+      (setq site wp--current-site))
+    (setq wp--current-site site
+          mediawiki-site site)))
+
+(defun wp--logged-in-p (site)
+  "Return non-nil if the server authenticates the current session for SITE.
+Neither a selected site nor the presence of cookies proves authentication."
+  (let* ((response (mediawiki-api-call
+                    site "query" '(("meta" . "userinfo"))))
+         (userinfo (alist-get 'userinfo (alist-get 'query response)))
+         (id (alist-get 'id userinfo)))
+    (unless (natnump id)
+      (error "Invalid userinfo response from %s" site))
+    (and (> id 0) (not (assq 'anon userinfo)))))
 
 (defun wp--get-page-history (title &optional limit)
   "Fetch revision history for TITLE.
