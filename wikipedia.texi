@@ -113,73 +113,73 @@ Indices
 @chapter Overview
 
 The @samp{wikipedia.el} package provides a comprehensive Emacs interface for Wikipedia.
-It builds on top of @samp{mediawiki.el}, which handles the low-level protocol details,
-and adds higher-level workflows for editing, reviewing, and managing Wikipedia
+It builds on top of @samp{mediawiki.el}@comma{} which handles the low-level protocol details@comma{}
+and adds higher-level workflows for editing@comma{} reviewing@comma{} and managing Wikipedia
 content.
 
 The package requires Emacs 29.1 or later and @samp{mediawiki.el} 3.0.0 or
 later for the underlying API communication.  That release changed
 @samp{mediawiki.el} from XML to JSON for API responses; earlier versions
-return a shape this package can no longer read, so upgrade
-@samp{mediawiki.el} alongside this package.  Optionally, @samp{gptel} provides AI-powered
-features (citation generation, edit summary generation, and watchlist
-review scoring), and @samp{pangram.el} provides AI-generated text detection.
-When available, corresponding groups appear in the transient menu
-(@ref{Transient menu}).
-Before using any commands, you must configure at least one
+return a shape this package can no longer read@comma{} so upgrade
+@samp{mediawiki.el} alongside this package.  Optionally@comma{} @samp{gptel} provides AI-powered
+features (citation generation@comma{} edit summary generation@comma{} and watchlist
+review scoring)@comma{} and @samp{pangram.el} provides AI-generated text detection.
+When available@comma{} corresponding groups appear in the transient menu
+(@ref{Transient menu, , Transient menu}).
+Before using any commands@comma{} you must configure at least one
 wiki site via @samp{mediawiki-site-alist} and establish a session with
-@code{wikipedia-login} (@ref{Session management}).
+@code{wikipedia-login} (@ref{Session management, , Session management}).
 
 The package is organized around several core workflows:
 
 @itemize
 @item
-@strong{Page editing}: open pages for editing in @samp{mediawiki-mode} buffers,
-preview rendered HTML, and publish changes back to the wiki
-(@ref{Page editing}).
+@strong{Page editing}: open pages for editing in @samp{mediawiki-mode} buffers@comma{}
+preview rendered HTML@comma{} and publish changes back to the wiki
+(@ref{Page editing, , Page editing}).
 
 @item
 @strong{Draft management}: save work-in-progress edits as local files that
-persist across sessions (@ref{Draft management}).
+persist across sessions (@ref{Draft management, , Draft management}).
 
 @item
-@strong{Watchlist}: browse your watchlist with a grouped, expandable
-interface that shows recent changes organized by page, with unread
+@strong{Watchlist}: browse your watchlist with a grouped@comma{} expandable
+interface that shows recent changes organized by page@comma{} with unread
 tracking and background prefetching of diffs
-(@ref{Watchlist}).
+(@ref{Watchlist, , Watchlist}).
 
 @item
-@strong{Revision history}: inspect the full revision history of any page,
-view diffs between arbitrary revisions, and navigate between
-historical snapshots (@ref{Revision history}).
+@strong{Revision history}: inspect the full revision history of any page@comma{}
+view diffs between arbitrary revisions@comma{} and navigate between
+historical snapshots (@ref{Revision history, , Revision history}).
 
 @item
-@strong{User inspection}: view user contributions, visit user pages, send
-thanks, and look up detailed editing statistics via XTools
-(@ref{User inspection}, @ref{XTools statistics}).
+@strong{User inspection}: view user contributions@comma{} visit user pages@comma{} send
+thanks@comma{} and look up detailed editing statistics via XTools
+(@ref{User inspection, , User inspection}@comma{} @ref{XTools statistics, , XTools statistics}).
 
 @item
 @strong{Local mirror}: synchronize watched pages to a local SQLite database
-for offline browsing and faster access (@ref{Synchronization and local mirror}).
+for offline browsing and faster access (@ref{Synchronization and local mirror, , Synchronization and local mirror}).
 
 @item
 @strong{Diff follow mode}: automatically display diffs as you navigate
-entries in the watchlist, history, or contributions buffers
-(@ref{Diff follow mode}).
+entries in the watchlist@comma{} history@comma{} or contributions buffers
+(@ref{Diff follow mode, , Diff follow mode}).
 
 @item
 @strong{AI-powered editing} (requires @samp{gptel}): generate Wikipedia citation
-templates, produce edit summaries from diffs, and score watchlist
-changes by review priority (@ref{AI commands}).
+templates@comma{} produce edit summaries from diffs@comma{} and score watchlist
+changes by review priority (@ref{AI commands, , AI commands}).
 
 @item
 @strong{Title completion}: get title suggestions from the MediaWiki API as
-you type, both in minibuffer page-title prompts and inside @samp{[[...]]}
-links (@ref{Title completion}).
+you type@comma{} both in minibuffer page-title prompts and inside @samp{[[...]]}
+links (@ref{Title completion, , Title completion}).
 @end itemize
 
 All commands are accessible through a unified transient menu
-(@ref{Transient menu}).
+(@ref{Transient menu, , Transient menu}).
 
 The development repository is on @uref{https://github.com/benthamite/wikipedia, GitHub}.
 
@@ -207,7 +207,7 @@ displayed throughout the package.  It accepts two values:
 @item
 @code{unified} (the default): show diffs in a single buffer using Emacs's
 built-in @code{diff-mode}.  This is compact and integrates well with the
-diff follow mode (@ref{Diff follow mode}).
+diff follow mode (@ref{Diff follow mode, , Diff follow mode}).
 
 @item
 @code{ediff}: use @code{ediff-buffers} for side-by-side comparison.  This gives
@@ -224,8 +224,8 @@ diff follow mode.
 @vindex wikipedia-draft-directory
 The user option @code{wikipedia-draft-directory} specifies the directory
 where local drafts are stored.  Each draft is saved as a @samp{.wiki} file
-named after the page title, using a byte-level encoding scheme for
-filesystem safety, inside a subdirectory named after the page's site
+named after the page title@comma{} using a byte-level encoding scheme for
+filesystem safety@comma{} inside a subdirectory named after the page's site
 (for example @samp{en.wikipedia.org/}).  The same title on two wikis
 therefore has two separate drafts.  The default value is
 @samp{wikipedia-drafts/} inside @code{user-emacs-directory}.
@@ -235,7 +235,7 @@ moved into the active site's subdirectory the first time drafts are
 listed or saved with a session open; a legacy draft whose title already
 has a draft for that site is left in place and reported.
 
-Change this if you want drafts stored in a different location, for
+Change this if you want drafts stored in a different location@comma{} for
 example a directory that is synchronized across machines.
 
 @node XTools integration
@@ -251,7 +251,7 @@ URL@.
 The user option @code{wikipedia-xtools-project} specifies the default project
 for XTools queries.  The default value is @samp{en.wikipedia.org}.  Change
 this if you primarily edit a different Wikipedia language edition or
-another MediaWiki project (e.g., @samp{de.wikipedia.org} or
+another MediaWiki project (e.g.@comma{} @samp{de.wikipedia.org} or
 @samp{commons.wikimedia.org}).
 
 @node Local database
@@ -261,7 +261,7 @@ another MediaWiki project (e.g., @samp{de.wikipedia.org} or
 The user option @code{wikipedia-db-file} specifies the path to the SQLite
 database file used for local page storage.  The default value is
 @samp{wikipedia.db} inside @code{user-emacs-directory}.  Change this if you want
-the database stored elsewhere, for example to keep it separate from
+the database stored elsewhere@comma{} for example to keep it separate from
 your Emacs configuration.
 
 @node Synchronization
@@ -276,8 +276,8 @@ synchronization is too slow.
 
 The user option @code{wikipedia-sync-fetch-content} controls whether full
 revision content (wikitext) is fetched during synchronization.  When
-non-nil (the default), the content of the most recent revision is
-downloaded and stored locally, enabling offline viewing and local diffs.
+non-nil (the default)@comma{} the content of the most recent revision is
+downloaded and stored locally@comma{} enabling offline viewing and local diffs.
 Set this to @code{nil} if you only want revision metadata without the actual
 page content.
 
@@ -285,27 +285,27 @@ page content.
 @section AI configuration
 
 All AI-powered commands require the @samp{gptel} package.  When @samp{gptel} is
-not installed, the AI groups in the transient menu are hidden and the
+not installed@comma{} the AI groups in the transient menu are hidden and the
 commands signal an error if called directly.
 
 @vindex wikipedia-ai-backend
 @vindex wikipedia-ai-model
 The user option @code{wikipedia-ai-backend} specifies the gptel backend name
-for AI commands (e.g., @samp{"Gemini"} or @samp{"Claude"}).  When @code{nil}, the
+for AI commands (e.g.@comma{} @samp{"Gemini"} or @samp{"Claude"}).  When @code{nil}@comma{} the
 backend is inferred from the model or falls back to @code{gptel-backend}.
 
 The user option @code{wikipedia-ai-model} specifies the gptel model for AI
-commands.  When @code{nil}, it defaults to @code{gptel-model}.
+commands.  When @code{nil}@comma{} it defaults to @code{gptel-model}.
 
 Both options accept three forms:
 @itemize
 @item
 @code{nil}: use the gptel default.
 @item
-A single value (symbol for model, string for backend): use it for all
+A single value (symbol for model@comma{} string for backend): use it for all
 AI commands.
 @item
-An alist mapping command keys to values, with @code{t} as the fallback:
+An alist mapping command keys to values@comma{} with @code{t} as the fallback:
 @end itemize
 
 @lisp
@@ -315,41 +315,41 @@ An alist mapping command keys to values, with @code{t} as the fallback:
         (t . gemini-2.0-flash-lite)))
 @end lisp
 
-Valid command keys are @code{cite} (@ref{Citation generation}),
-@code{summarize} (@ref{Edit summary generation}), and
-@code{review} (@ref{Watchlist review}).  Commands not
-listed in the alist fall back to the @code{t} entry, then to @code{gptel-model}.
+Valid command keys are @code{cite} (@ref{Citation generation, , Citation generation})@comma{}
+@code{summarize} (@ref{Edit summary generation, , Edit summary generation})@comma{} and
+@code{review} (@ref{Watchlist review, , Watchlist review}).  Commands not
+listed in the alist fall back to the @code{t} entry@comma{} then to @code{gptel-model}.
 
 @vindex wikipedia-ai-review-backend
 @vindex wikipedia-ai-review-model
 The user options @code{wikipedia-ai-review-backend} and
 @code{wikipedia-ai-review-model} provide per-command overrides specifically
-for watchlist review.  When set, they take precedence over the alist in
+for watchlist review.  When set@comma{} they take precedence over the alist in
 @code{wikipedia-ai-model} / @code{wikipedia-ai-backend}.
 
 @vindex wikipedia-ai-citation-system-prompt
 @vindex wikipedia-ai-summarize-system-prompt
 @vindex wikipedia-ai-review-system-prompt
 @vindex wikipedia-ai-review-prompt
-The user options @code{wikipedia-ai-citation-system-prompt},
-@code{wikipedia-ai-summarize-system-prompt}, @code{wikipedia-ai-review-system-prompt},
+The user options @code{wikipedia-ai-citation-system-prompt}@comma{}
+@code{wikipedia-ai-summarize-system-prompt}@comma{} @code{wikipedia-ai-review-system-prompt}@comma{}
 and @code{wikipedia-ai-review-prompt} control the LLM prompts for their
 respective commands.  Customize these to change the AI's behavior.
-Before scoring, the review system normalizes the wikitext by stripping
-citation markup and splitting sentences, so the AI receives a standard
+Before scoring@comma{} the review system normalizes the wikitext by stripping
+citation markup and splitting sentences@comma{} so the AI receives a standard
 unified diff at sentence granularity.  This makes citation-only changes
 invisible (scored 0.0) and section moves clearly recognizable.
 
 @vindex wikipedia-ai-summarize-auto
 The user option @code{wikipedia-ai-summarize-auto} controls whether
 @code{wikipedia-publish} automatically generates an AI edit summary before
-prompting.  When non-nil, the minibuffer is pre-filled with the AI's
-suggestion, which you can edit before confirming.  Defaults to @code{nil}.
+prompting.  When non-nil@comma{} the minibuffer is pre-filled with the AI's
+suggestion@comma{} which you can edit before confirming.  Defaults to @code{nil}.
 
 @vindex wikipedia-ai-review-auto
 The user option @code{wikipedia-ai-review-auto} controls whether the
-watchlist is automatically scored after each refresh.  When non-nil,
-@code{wikipedia-ai-review-watchlist} runs automatically, so entries are always
+watchlist is automatically scored after each refresh.  When non-nil@comma{}
+@code{wikipedia-ai-review-watchlist} runs automatically@comma{} so entries are always
 scored without pressing @samp{R}.  Automatic refreshes skip scoring without
 signaling an error while a review is already running.
 
@@ -363,7 +363,7 @@ per-entry progress messages are shown during scoring.
 @vindex wikipedia-completion-limit
 The user option @code{wikipedia-completion-limit} controls the maximum number
 of title candidates fetched by each of the two API queries (prefix
-search and title search) made for a completion request, so up to twice
+search and title search) made for a completion request@comma{} so up to twice
 this many candidates may be offered.  The default value is @code{15}.  Increase this if you find that the
 desired page frequently does not appear among the suggestions; decrease
 it if API latency is a concern on slow connections.
@@ -392,13 +392,13 @@ it if API latency is a concern on slow connections.
 
 @findex wikipedia-login
 The command @code{wikipedia-login} establishes a session with a wiki site.
-When called interactively, it prompts for a site name from those
+When called interactively@comma{} it prompts for a site name from those
 configured in @code{mediawiki-site-alist}.  You must call this command (or
 let it be called implicitly) before using any other @samp{wikipedia.el}
-commands.  Most commands call @code{wp--ensure-logged-in} internally, which
+commands.  Most commands call @code{wp--ensure-logged-in} internally@comma{} which
 checks authentication with the server and calls @code{wikipedia-login} when
 the session has expired.  It prompts for a site only when none is selected.
-Explicit login always authenticates, even for an already selected site.
+Explicit login always authenticates@comma{} even for an already selected site.
 Session checks preserve the wiki associated with an existing editing buffer.
 Background watchlist updates skip unauthenticated sessions without prompting;
 opening or refreshing the watchlist interactively logs in as needed.
@@ -410,38 +410,38 @@ opening or refreshing the watchlist interactively logs in as needed.
 @findex wikipedia-publish
 @findex wikipedia-browse
 The command @code{wikipedia-open} opens a Wikipedia page for editing in a
-@samp{mediawiki-mode} buffer.  When called interactively, it prompts for the
-page title, defaulting to the title at point if available (for example,
+@samp{mediawiki-mode} buffer.  When called interactively@comma{} it prompts for the
+page title@comma{} defaulting to the title at point if available (for example@comma{}
 when invoked from a watchlist or history buffer).  The prompt offers
 completion from the MediaWiki API as you type (@ref{Title completion, , Title
-completion}), so a few characters are usually enough to select the
+completion})@comma{} so a few characters are usually enough to select the
 page; input that matches no candidate is still accepted.
 
 The command @code{wikipedia-publish} saves the current buffer's content back
 to the wiki.  It prompts for an edit summary in the minibuffer.  When
 @code{wikipedia-ai-summarize-auto} is non-nil (@ref{AI configuration, , AI
-configuration}), the summary prompt is pre-filled with an AI-generated
+configuration})@comma{} the summary prompt is pre-filled with an AI-generated
 suggestion.  The alias @code{wikipedia-save} is provided for
 discoverability.
 
 The command @code{wikipedia-browse} opens the page in an external web browser
-via @code{browse-url}.  Like @code{wikipedia-open}, it defaults to the title at
+via @code{browse-url}.  Like @code{wikipedia-open}@comma{} it defaults to the title at
 point.
 
 @findex wikipedia-eww-open
 The command @code{wikipedia-eww-open} opens the Wikipedia article displayed
 in the current EWW buffer for editing.  It extracts the article title
-from the EWW URL and calls @code{wikipedia-open}, positioning point at the
+from the EWW URL and calls @code{wikipedia-open}@comma{} positioning point at the
 corresponding location in the wikitext source.  This is useful when
 browsing Wikipedia in EWW and wanting to quickly fix something in the
 source.  The command is also available from the transient menu
-(@ref{Transient menu}) under @samp{e}.
+(@ref{Transient menu, , Transient menu}) under @samp{e}.
 
 @findex wikipedia-edit-mode
 The minor mode @code{wikipedia-edit-mode} provides additional keybindings and
 completion when editing a wiki page.  It displays @samp{WP} in the mode line
-lighter, registers @code{wikipedia-completion-at-point} for wiki link
-completion (@ref{Title completion}), and adds
+lighter@comma{} registers @code{wikipedia-completion-at-point} for wiki link
+completion (@ref{Title completion, , Title completion})@comma{} and adds
 the following bindings:
 
 @multitable {aaaaaaaaa} {aaaaaaaaaaaaaaaaaaaaaaaa} {aaaaaaaaaaaaaaaaaaaaaaaa}
@@ -470,7 +470,7 @@ the MediaWiki parse API and displays the rendered HTML in a dedicated
 preview buffer.  The preview uses @code{shr-render-region} to display the
 HTML as formatted text within Emacs.
 
-The preview buffer uses @code{wikipedia-preview-mode}, which provides the
+The preview buffer uses @code{wikipedia-preview-mode}@comma{} which provides the
 following keybindings:
 
 @multitable {aaa} {aaaaaaaaaaaaaaaaaaaaaaaaaaa} {aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}
@@ -489,7 +489,7 @@ following keybindings:
 @end multitable
 
 The preview buffer supports @code{revert-buffer} (bound to @samp{g} in
-@code{special-mode}), which re-fetches the preview from the source buffer.
+@code{special-mode})@comma{} which re-fetches the preview from the source buffer.
 
 @node Draft management
 @section Draft management
@@ -499,7 +499,7 @@ The preview buffer supports @code{revert-buffer} (bound to @samp{g} in
 @findex wikipedia-draft-delete
 Drafts allow you to save work-in-progress edits locally before
 publishing them to the wiki.  Each draft is a @samp{.wiki} file stored in
-@code{wikipedia-draft-directory} (@ref{Draft storage}).
+@code{wikipedia-draft-directory} (@ref{Draft storage, , Draft storage}).
 
 The command @code{wikipedia-draft-save} saves the current buffer's content as
 a local draft for the active site.  It requires the buffer to have a
@@ -508,12 +508,12 @@ page title set (as is the case when editing a page opened via
 overwrites the previous draft.
 
 The command @code{wikipedia-draft-open} prompts you to select a draft from
-the list of saved drafts across all sites, shown as @samp{Title (site)},
+the list of saved drafts across all sites@comma{} shown as @samp{Title (site)}@comma{}
 then opens it in a @samp{mediawiki-mode} buffer with @code{wikipedia-edit-mode}
-enabled and the buffer pointed at the draft's site.  From there, you
+enabled and the buffer pointed at the draft's site.  From there@comma{} you
 can continue editing and eventually publish with @code{wikipedia-publish}.
 
-The command @code{wikipedia-draft-delete} prompts for a draft to delete, with
+The command @code{wikipedia-draft-delete} prompts for a draft to delete@comma{} with
 a confirmation prompt before removing the file.
 
 Page titles are encoded into safe filenames using a byte-level escape
@@ -530,12 +530,12 @@ while remaining mostly human-readable for ASCII titles.
 The command @code{wikipedia-watchlist} opens a buffer displaying your
 Wikipedia watchlist.  Entries are grouped by page title: each page
 appears as a collapsible group header showing the most recent change
-summary, the contributing users, and the total size change.  Pages with
-multiple recent changes display a count (e.g., ``Article name (3
+summary@comma{} the contributing users@comma{} and the total size change.  Pages with
+multiple recent changes display a count (e.g.@comma{} ``Article name (3
 changes)'').
 
-The watchlist fetches unseen changes from the last 30 days, excluding
-bot edits and minor edits.  After loading, it asynchronously prefetches
+The watchlist fetches unseen changes from the last 30 days@comma{} excluding
+bot edits and minor edits.  After loading@comma{} it asynchronously prefetches
 revision content in the background so that diffs can be displayed
 instantly when you navigate to an entry.
 
@@ -554,10 +554,10 @@ instantly when you navigate to an entry.
 @findex wikipedia-watchlist-expand-all
 @findex wikipedia-watchlist-collapse-all
 Group headers with more than one change can be expanded and collapsed.
-The command @code{wikipedia-watchlist-toggle-expand}, bound to @samp{TAB} and
-@samp{SPC}, toggles the group at point.  Expanded groups show individual
-entries indented below the header, with per-edit timestamps, users, size
-changes, and summaries.  The indicators @samp{▶} (collapsed) and @samp{▼}
+The command @code{wikipedia-watchlist-toggle-expand}@comma{} bound to @samp{TAB} and
+@samp{SPC}@comma{} toggles the group at point.  Expanded groups show individual
+entries indented below the header@comma{} with per-edit timestamps@comma{} users@comma{} size
+changes@comma{} and summaries.  The indicators @samp{▶} (collapsed) and @samp{▼}
 (expanded) show the current state.
 
 The commands @code{wikipedia-watchlist-expand-all} (@samp{e}) and
@@ -571,12 +571,12 @@ at once.
 @findex wikipedia-watchlist-show-diff
 @findex wikipedia-watchlist-show-history
 @findex wikipedia-watchlist-browse
-The command @code{wikipedia-watchlist-open-page} (@samp{RET}, @samp{o}) opens the page
-at point for editing, marking it as read.  The command
-@code{wikipedia-watchlist-show-diff} (@samp{d}, @samp{v}) displays the diff for the
-change at point, using the method specified by @code{wikipedia-diff-function}
-(@ref{Diff display}).  Missing revisions are
-fetched asynchronously, so the watchlist remains responsive while the
+The command @code{wikipedia-watchlist-open-page} (@samp{RET}@comma{} @samp{o}) opens the page
+at point for editing@comma{} marking it as read.  The command
+@code{wikipedia-watchlist-show-diff} (@samp{d}@comma{} @samp{v}) displays the diff for the
+change at point@comma{} using the method specified by @code{wikipedia-diff-function}
+(@ref{Diff display, , Diff display}).  Missing revisions are
+fetched asynchronously@comma{} so the watchlist remains responsive while the
 diff loads.  The command
 @code{wikipedia-watchlist-show-history} (@samp{h}) opens the full revision history
 for the page.  The command @code{wikipedia-watchlist-browse} (@samp{b}) opens the
@@ -587,12 +587,12 @@ page in an external browser.
 
 @findex wikipedia-watchlist-mark-all-read
 Unread entries are displayed in bold (using the @code{wikipedia-watchlist-unread}
-face).  Opening a page or viewing its diff marks it as read, both
+face).  Opening a page or viewing its diff marks it as read@comma{} both
 locally and on the server.  The entry is redrawn as read immediately;
-if the server rejects the request, the local state is rolled back and
+if the server rejects the request@comma{} the local state is rolled back and
 the entry shows as unread again.  The command
 @code{wikipedia-watchlist-mark-all-read} (@samp{m} or @samp{!}) marks every entry as
-read, with the same rollback on failure.
+read@comma{} with the same rollback on failure.
 
 @node Managing watched pages
 @subsection Managing watched pages
@@ -601,7 +601,7 @@ read, with the same rollback on failure.
 @findex wikipedia-watchlist-unwatch
 The command @code{wikipedia-watchlist-watch} (@samp{w}) adds a page to your
 watchlist.  The command @code{wikipedia-watchlist-unwatch} (@samp{x}) removes a
-page, after confirmation.  Both commands default to the title at point
+page@comma{} after confirmation.  Both commands default to the title at point
 and send the request asynchronously.
 
 @node Full keybinding reference
@@ -682,9 +682,9 @@ and send the request asynchronously.
 @findex wikipedia-history
 @findex wikipedia-history-refresh
 The command @code{wikipedia-history} opens a buffer displaying the revision
-history of a page.  When called interactively, it prompts for the page
-title.  The history buffer shows each revision's ID, date, author,
-size, and edit summary in a tabulated list, sorted by date (newest
+history of a page.  When called interactively@comma{} it prompts for the page
+title.  The history buffer shows each revision's ID@comma{} date@comma{} author@comma{}
+size@comma{} and edit summary in a tabulated list@comma{} sorted by date (newest
 first).
 
 @menu
@@ -700,7 +700,7 @@ first).
 @findex wikipedia-history-diff-to-current
 @findex wikipedia-history-diff-revisions
 @findex wikipedia-history-browse-revision
-The command @code{wikipedia-history-view-revision} (@samp{RET}, @samp{v}) fetches and
+The command @code{wikipedia-history-view-revision} (@samp{RET}@comma{} @samp{v}) fetches and
 displays the full wikitext of the revision at point in a read-only
 buffer.
 
@@ -708,7 +708,7 @@ The command @code{wikipedia-history-diff-to-previous} (@samp{d}) shows the diff
 between the revision at point and its parent revision.  This corresponds
 to Wikipedia's ``prev'' link.  The command
 @code{wikipedia-history-diff-to-current} (@samp{c}) shows the diff between the
-revision at point and the most recent revision, corresponding to
+revision at point and the most recent revision@comma{} corresponding to
 Wikipedia's ``cur'' link.
 
 The command @code{wikipedia-history-diff-revisions} (@samp{D}) prompts for two
@@ -781,10 +781,10 @@ at point in an external browser.
 @findex wikipedia-user-contributions
 @findex wikipedia-user-contributions-refresh
 The command @code{wikipedia-user-contributions} opens a buffer displaying a
-user's recent contributions.  When called interactively, it prompts for
-the username, defaulting to the user at point when available (e.g., when
+user's recent contributions.  When called interactively@comma{} it prompts for
+the username@comma{} defaulting to the user at point when available (e.g.@comma{} when
 invoked from a watchlist or history buffer).  The contributions buffer
-shows each edit's timestamp, page title, size change, and edit summary.
+shows each edit's timestamp@comma{} page title@comma{} size change@comma{} and edit summary.
 
 @menu
 * Contribution actions::
@@ -802,7 +802,7 @@ shows each edit's timestamp, page title, size change, and edit summary.
 @findex wikipedia-user-contributions-browse
 @findex wikipedia-user-contributions-show-history
 @findex wikipedia-user-contributions-thank
-The command @code{wikipedia-user-contributions-view-diff} (@samp{RET}, @samp{d}) shows
+The command @code{wikipedia-user-contributions-view-diff} (@samp{RET}@comma{} @samp{d}) shows
 the diff between the contribution at point and its parent revision.  The
 command @code{wikipedia-user-contributions-view-revision} (@samp{v}) displays the
 full wikitext.  The command @code{wikipedia-user-contributions-open-page}
@@ -828,11 +828,11 @@ page.  The command @code{wikipedia-user-browse} opens the user page in an
 external browser.
 
 The command @code{wikipedia-user-at-point} inspects the user at point in any
-of the list buffers (watchlist, history, contributions), opening their
+of the list buffers (watchlist@comma{} history@comma{} contributions)@comma{} opening their
 contributions.
 
 The command @code{wikipedia-user-stats} is a convenience wrapper that calls
-@code{wikipedia-xtools-user-stats} (@ref{XTools statistics}).
+@code{wikipedia-xtools-user-stats} (@ref{XTools statistics, , XTools statistics}).
 
 @node Sending thanks
 @subsection Sending thanks
@@ -841,7 +841,7 @@ The command @code{wikipedia-user-stats} is a convenience wrapper that calls
 The command @code{wikipedia-thank} sends a thank notification to the author
 of the revision at point.  It prompts for confirmation before sending.
 This command works from any buffer where a revision ID is available
-(history, watchlist, or contributions).
+(history@comma{} watchlist@comma{} or contributions).
 
 @node Full keybinding reference (2)
 @subsection Full keybinding reference
@@ -901,7 +901,7 @@ This command works from any buffer where a revision ID is available
 @section XTools statistics
 
 The XTools commands fetch and display editing statistics from the
-@uref{https://www.mediawiki.org/wiki/XTools/API, XTools API}, a service that provides detailed analysis of editing
+@uref{https://www.mediawiki.org/wiki/XTools/API, XTools API}@comma{} a service that provides detailed analysis of editing
 activity on MediaWiki projects.  These commands supplement the
 information available through the MediaWiki API with data such as top
 edited pages and detailed edit breakdowns.
@@ -920,11 +920,11 @@ statistics for a user.  The output includes:
 
 @itemize
 @item
-Basic information: user ID, registration date, project.
+Basic information: user ID@comma{} registration date@comma{} project.
 @item
 Admin status (highlighted if the user is a sysop or bureaucrat).
 @item
-Edit counts: live edits, deleted edits, total, and pages created.
+Edit counts: live edits@comma{} deleted edits@comma{} total@comma{} and pages created.
 @item
 Activity period: first edit and most recent edit timestamps.
 @item
@@ -934,7 +934,7 @@ Top 10 most-edited pages in the article namespace.
 @end itemize
 
 The command combines data from both the XTools API (edit counts) and the
-MediaWiki API (registration, groups, contribution timestamps) to present
+MediaWiki API (registration@comma{} groups@comma{} contribution timestamps) to present
 a unified view.
 
 @node Page statistics
@@ -943,19 +943,19 @@ a unified view.
 @findex wikipedia-xtools-page-stats
 @findex wikipedia-xtools-top-editors
 The command @code{wikipedia-xtools-page-stats} displays statistics for a
-page, including revision count, number of editors, anonymous and minor
-edit counts, watchers, recent pageviews, creation date and creator,
-last modification date, and the article's assessment.
+page@comma{} including revision count@comma{} number of editors@comma{} anonymous and minor
+edit counts@comma{} watchers@comma{} recent pageviews@comma{} creation date and creator@comma{}
+last modification date@comma{} and the article's assessment.
 
 The command @code{wikipedia-xtools-top-editors} displays a detailed list of
-the top editors for a page, showing each editor's edit count, minor edit
-count, and the date range of their activity.
+the top editors for a page@comma{} showing each editor's edit count@comma{} minor edit
+count@comma{} and the date range of their activity.
 
 @node Synchronization and local mirror
 @section Synchronization and local mirror
 
 The synchronization and mirror system stores Wikipedia pages and their
-revision history in a local SQLite database, enabling offline browsing
+revision history in a local SQLite database@comma{} enabling offline browsing
 and faster access to frequently visited pages.
 
 @menu
@@ -973,22 +973,22 @@ and faster access to frequently visited pages.
 @findex wikipedia-sync-update
 The command @code{wikipedia-sync-page} synchronizes a single page from the
 active site to the local database.  It downloads revision metadata (up
-to @code{wikipedia-sync-revision-limit} revisions) and, if
-@code{wikipedia-sync-fetch-content} is non-nil, the full wikitext of the most
-recent revision.  If the content cannot be fetched, the command signals
+to @code{wikipedia-sync-revision-limit} revisions) and@comma{} if
+@code{wikipedia-sync-fetch-content} is non-nil@comma{} the full wikitext of the most
+recent revision.  If the content cannot be fetched@comma{} the command signals
 an error and the page is not marked as synchronized.
 
 Database records are keyed by page title and site (the host of the
-site's URL, such as @samp{en.wikipedia.org}), so the same title on two wikis
+site's URL@comma{} such as @samp{en.wikipedia.org})@comma{} so the same title on two wikis
 never shares revisions or scores.
 
 The command @code{wikipedia-sync-watchlist} performs a bulk synchronization of
 all pages on the active site's watchlist.  It first fetches the
 complete list of watched pages from the API's raw watchlist (following
-continuation, so it is not limited to recent edits or to 500 entries),
+continuation@comma{} so it is not limited to recent edits or to 500 entries)@comma{}
 reconciles the
 database's watched flags against it so that pages you no longer watch
-are unmarked, and then synchronizes each page individually with a
+are unmarked@comma{} and then synchronizes each page individually with a
 brief delay between requests to avoid overloading the server.  Pages
 that fail to synchronize are reported in a summary message without
 aborting the remaining pages.
@@ -1007,13 +1007,13 @@ for routine updates after the initial @code{wikipedia-sync-watchlist} import.
 @findex wikipedia-mirror-sync-page
 @findex wikipedia-mirror-sync-all
 The command @code{wikipedia-mirror} opens a buffer listing all pages stored in
-the local database from every site, showing each page's title, site,
-revision count, last sync time, and watched status.
+the local database from every site@comma{} showing each page's title@comma{} site@comma{}
+revision count@comma{} last sync time@comma{} and watched status.
 
-From the mirror browser, you can open a page for online editing (@samp{RET},
-@samp{o}), view its local revision history (@samp{h}), synchronize a single page
-(@samp{s}), or synchronize all pages watched on the active site (@samp{S}).
-Opening or synchronizing a page targets the page's own site, logging in
+From the mirror browser@comma{} you can open a page for online editing (@samp{RET}@comma{}
+@samp{o})@comma{} view its local revision history (@samp{h})@comma{} synchronize a single page
+(@samp{s})@comma{} or synchronize all pages watched on the active site (@samp{S}).
+Opening or synchronizing a page targets the page's own site@comma{} logging in
 to it first if a different site is active.
 
 @multitable {aaaaa} {aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa} {aaaaaaaaaaaaaaaaaaaaaaaaaaaa}
@@ -1050,13 +1050,13 @@ to it first if a different site is active.
 @findex wikipedia-mirror-history-diff
 @findex wikipedia-mirror-history-refresh
 The local history buffer shows revisions stored in the database for a
-given page.  The command @code{wikipedia-mirror-history-view} (@samp{RET}, @samp{v})
+given page.  The command @code{wikipedia-mirror-history-view} (@samp{RET}@comma{} @samp{v})
 displays the stored wikitext of the revision at point.  The command
 @code{wikipedia-mirror-history-diff} (@samp{d}) shows the diff between the
-revision and its parent, using locally stored content.
+revision and its parent@comma{} using locally stored content.
 
 Both commands require that the revision content was downloaded during
-synchronization.  If content is not available, an error is reported.
+synchronization.  If content is not available@comma{} an error is reported.
 
 @multitable {aaaaa} {aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa} {aaaaaaaaaaaaaaaaaaaaaaa}
 @headitem Key
@@ -1089,7 +1089,7 @@ connection is opened lazily on first use and remains open for the
 duration of the Emacs session.
 
 The command @code{wikipedia-db-stats} displays a summary of the database
-contents: the number of pages, watched pages, revisions, and revisions
+contents: the number of pages@comma{} watched pages@comma{} revisions@comma{} and revisions
 with stored content.
 
 @node Diff follow mode
@@ -1098,26 +1098,26 @@ with stored content.
 @findex wikipedia-diff-follow-mode
 The minor mode @code{wikipedia-diff-follow-mode} automatically displays the
 diff for the entry at point whenever you move to a different line in a
-list buffer.  It works in the watchlist, history, and contributions
+list buffer.  It works in the watchlist@comma{} history@comma{} and contributions
 buffers and is toggled with @samp{f} in any of these modes.
 
-When enabled, navigating to a new entry triggers an automatic diff
+When enabled@comma{} navigating to a new entry triggers an automatic diff
 display in an adjacent window.  If both revisions are already in the
-cache (populated by the watchlist's background prefetching), the diff
-appears instantly.  Otherwise, the revisions are fetched asynchronously
-and the diff is displayed when both arrive, with a ``Loading diff@dots{}''
-placeholder in the meantime.  If either revision cannot be fetched,
+cache (populated by the watchlist's background prefetching)@comma{} the diff
+appears instantly.  Otherwise@comma{} the revisions are fetched asynchronously
+and the diff is displayed when both arrive@comma{} with a ``Loading diff@dots{}''
+placeholder in the meantime.  If either revision cannot be fetched@comma{}
 the placeholder is replaced by an explicit failure message.  Revision
 fetches respect Wikimedia rate-limit responses by retrying after the
 requested delay.
 
 Diff follow mode requires @code{wikipedia-diff-function} to be set to
-@code{unified} (@ref{Diff display}).  Attempting
+@code{unified} (@ref{Diff display, , Diff display}).  Attempting
 to enable it when @code{ediff} is selected produces a warning and the mode
 remains disabled.
 
-In watchlist mode, viewing a diff via follow mode also marks the entry
-as read (@ref{Unread tracking}).
+In watchlist mode@comma{} viewing a diff via follow mode also marks the entry
+as read (@ref{Unread tracking, , Unread tracking}).
 
 @node AI commands
 @section AI commands
@@ -1137,16 +1137,16 @@ configuration} for backend and model settings.
 @findex wikipedia-ai-cite
 The command @code{wikipedia-ai-cite} generates a properly formatted Wikipedia
 citation template from a URL or free-text source description.  The
-generated citation uses the appropriate template (@samp{@{@{cite web@}@}},
-@samp{@{@{cite book@}@}}, @samp{@{@{cite journal@}@}}, etc.) and is inserted at point.
+generated citation uses the appropriate template (@samp{@{@{cite web@}@}}@comma{}
+@samp{@{@{cite book@}@}}@comma{} @samp{@{@{cite journal@}@}}@comma{} etc.) and is inserted at point.
 
-When called interactively, it prompts for the input.  Examples:
+When called interactively@comma{} it prompts for the input.  Examples:
 
 @itemize
 @item
 A URL: @samp{https://example.com/article}
 @item
-A description: @samp{"The Wealth of Nations by Adam Smith, 1776"}
+A description: @samp{"The Wealth of Nations by Adam Smith@comma{} 1776"}
 @end itemize
 
 @node Edit summary generation
@@ -1155,18 +1155,18 @@ A description: @samp{"The Wealth of Nations by Adam Smith, 1776"}
 @findex wikipedia-ai-summarize
 The command @code{wikipedia-ai-summarize} generates an AI-powered edit
 summary for the current buffer's changes.  It compares the buffer
-against the live version on Wikipedia, sends the unified diff to the
-LLM, and produces a concise summary following Wikipedia's
+against the live version on Wikipedia@comma{} sends the unified diff to the
+LLM@comma{} and produces a concise summary following Wikipedia's
 @uref{https://en.wikipedia.org/wiki/Help:Edit_summary, edit summary conventions}:
-standard abbreviations, specific descriptions, and a 500-character
+standard abbreviations@comma{} specific descriptions@comma{} and a 500-character
 limit.
 
 The generated summary is stored in a buffer-local variable.  When you
-next call @code{wikipedia-publish}, the summary pre-fills the minibuffer
+next call @code{wikipedia-publish}@comma{} the summary pre-fills the minibuffer
 prompt so you can review and edit it before confirming.
 
-When @code{wikipedia-ai-summarize-auto} is non-nil, @code{wikipedia-publish}
-calls this command automatically before prompting, removing the need to
+When @code{wikipedia-ai-summarize-auto} is non-nil@comma{} @code{wikipedia-publish}
+calls this command automatically before prompting@comma{} removing the need to
 invoke it separately.
 
 @node Watchlist review
@@ -1175,15 +1175,15 @@ invoke it separately.
 @findex wikipedia-ai-review-watchlist
 The command @code{wikipedia-ai-review-watchlist} scores watchlist changes
 using AI to prioritize review.  Each watchlist group is assigned a score
-between 0.0 (trivial, no review needed) and 1.0 (highly significant,
+between 0.0 (trivial@comma{} no review needed) and 1.0 (highly significant@comma{}
 should be reviewed).
 
 The command fetches the unified diff for each unscored group
-asynchronously, sends it to the LLM, and parses the JSON response
+asynchronously@comma{} sends it to the LLM@comma{} and parses the JSON response
 containing a score and a brief reason.  Scores are persisted in the
 local SQLite database and restored when the watchlist is reopened.  The
-completion message reports how many entries were processed, scored,
-skipped, or failed.  Entries whose diffs cannot be fetched are reported
+completion message reports how many entries were processed@comma{} scored@comma{}
+skipped@comma{} or failed.  Entries whose diffs cannot be fetched are reported
 as failed rather than being silently skipped.  Rate-limited revision
 fetches are retried after the delay requested by Wikimedia before they
 are treated as failures.
@@ -1212,48 +1212,48 @@ High scores (>=0.7) are highlighted with a warning face; low scores
 @section Title completion
 
 Page titles can be completed from the MediaWiki API in two places: the
-minibuffer prompts of commands that take a page title, and @samp{[[...]]}
+minibuffer prompts of commands that take a page title@comma{} and @samp{[[...]]}
 wiki links while editing a page.
 
 Candidates come from two queries whose results are merged: a prefix
-search, which handles partially typed words (@samp{Paul Ehr} offers @samp{Paul
-Ehrlich}), and a title search, which finds pages whose title contains
-a word beginning with each typed word, in any position (@samp{Ehrlich}
-offers @samp{Paul R. Ehrlich}, and so do @samp{Paul Ehrlich} and @samp{Ehrlich pau}).  Prefix matches are listed first, then
-title-search matches, each in the API's relevance order.  Only titles
-containing every typed word (anywhere, ignoring case) are offered: the
+search@comma{} which handles partially typed words (@samp{Paul Ehr} offers @samp{Paul
+Ehrlich})@comma{} and a title search@comma{} which finds pages whose title contains
+a word beginning with each typed word@comma{} in any position (@samp{Ehrlich}
+offers @samp{Paul R. Ehrlich}@comma{} and so do @samp{Paul Ehrlich} and @samp{Ehrlich pau}).  Prefix matches are listed first@comma{} then
+title-search matches@comma{} each in the API's relevance order.  Only titles
+containing every typed word (anywhere@comma{} ignoring case) are offered: the
 API's prefix search is fuzzy and also returns near misses such as
-@samp{Erich Paulun} for @samp{Ehrlich Paul}, which are dropped.  Candidates are
-not narrowed to those starting with the typed text, so they behave the
+@samp{Erich Paulun} for @samp{Ehrlich Paul}@comma{} which are dropped.  Candidates are
+not narrowed to those starting with the typed text@comma{} so they behave the
 same under any completion style.
 
-Every command that prompts for a page title (@code{wikipedia-open},
-@code{wikipedia-browse}, @code{wikipedia-history}, @code{wikipedia-sync-page},
-@code{wikipedia-watchlist-watch}, @code{wikipedia-watchlist-unwatch},
-@code{wikipedia-xtools-page-stats}, and @code{wikipedia-xtools-top-editors})
+Every command that prompts for a page title (@code{wikipedia-open}@comma{}
+@code{wikipedia-browse}@comma{} @code{wikipedia-history}@comma{} @code{wikipedia-sync-page}@comma{}
+@code{wikipedia-watchlist-watch}@comma{} @code{wikipedia-watchlist-unwatch}@comma{}
+@code{wikipedia-xtools-page-stats}@comma{} and @code{wikipedia-xtools-top-editors})
 reads it with @code{completing-read}.  Candidates matching the text typed so
-far are fetched from the API, so the title need not be typed in full,
-and the completion UI you normally use (the default minibuffer,
-@samp{vertico}, @samp{ivy}, and so on) applies.  Matching ignores case, so
+far are fetched from the API@comma{} so the title need not be typed in full@comma{}
+and the completion UI you normally use (the default minibuffer@comma{}
+@samp{vertico}@comma{} @samp{ivy}@comma{} and so on) applies.  Matching ignores case@comma{} so
 @samp{iphon} offers @samp{iPhone}.  A match is not required: any title can still
-be entered verbatim, and the title at point remains the default.
+be entered verbatim@comma{} and the title at point remains the default.
 
 @findex wikipedia-completion-at-point
-When @code{wikipedia-edit-mode} is active (@ref{Page editing}),
+When @code{wikipedia-edit-mode} is active (@ref{Page editing, , Page editing})@comma{}
 typing inside a @samp{[[...]]} wiki link triggers completion via
 @code{wikipedia-completion-at-point}.  The function fetches page titles
-matching the link target typed so far, as described above, and
+matching the link target typed so far@comma{} as described above@comma{} and
 presents the results through the standard Emacs completion UI
-(@code{completion-at-point}, typically triggered with @samp{C-M-i} or @samp{TAB}
+(@code{completion-at-point}@comma{} typically triggered with @samp{C-M-i} or @samp{TAB}
 depending on your configuration).
 
 Completion activates only when point is in the link target portion of a
-wiki link — that is, after @samp{[[} and before any @samp{|} pipe character.  If
-you are typing the display text after the pipe (e.g., @samp{[[Foo|some
-text}), completion does not trigger, since the display text is
+wiki link — that is@comma{} after @samp{[[} and before any @samp{|} pipe character.  If
+you are typing the display text after the pipe (e.g.@comma{} @samp{[[Foo|some
+text})@comma{} completion does not trigger@comma{} since the display text is
 free-form.
 
-In both contexts, results are cached for five minutes per input to
+In both contexts@comma{} results are cached for five minutes per input to
 avoid redundant API calls.  The number of candidates fetched by each
 query is controlled by @code{wikipedia-completion-limit}
 (@ref{Title completion (1), , Title completion options}).
@@ -1264,26 +1264,26 @@ query is controlled by @code{wikipedia-completion-limit}
 @findex wikipedia-transient
 The command @code{wikipedia-transient} opens a transient menu providing quick
 access to all @samp{wikipedia.el} commands.  The menu is arranged in
-vertically aligned columns, each containing one or two thematic groups:
+vertically aligned columns@comma{} each containing one or two thematic groups:
 
 @itemize
 @item
-@strong{Page} / @strong{Draft}: page operations (open, publish, preview, diff, edit
-from EWW, browse, login) and draft management (save, open, delete).
+@strong{Page} / @strong{Draft}: page operations (open@comma{} publish@comma{} preview@comma{} diff@comma{} edit
+from EWW@comma{} browse@comma{} login) and draft management (save@comma{} open@comma{} delete).
 @item
-@strong{User} / @strong{XTools}: user commands (contributions, user page, talk,
-browse, thank) and XTools statistics (user stats, page stats, top
+@strong{User} / @strong{XTools}: user commands (contributions@comma{} user page@comma{} talk@comma{}
+browse@comma{} thank) and XTools statistics (user stats@comma{} page stats@comma{} top
 editors).
 @item
-@strong{Watchlist} / @strong{History} (@samp{h} prefix): watchlist operations (open,
-watch/unwatch, browse, mark all read) and history commands (open,
-undo, restore).
+@strong{Watchlist} / @strong{History} (@samp{h} prefix): watchlist operations (open@comma{}
+watch/unwatch@comma{} browse@comma{} mark all read) and history commands (open@comma{}
+undo@comma{} restore).
 @item
-@strong{Sync & Mirror} (@samp{s} prefix): sync commands (sync page, sync
-watchlist, sync update, mirror).
+@strong{Sync & Mirror} (@samp{s} prefix): sync commands (sync page@comma{} sync
+watchlist@comma{} sync update@comma{} mirror).
 @item
-@strong{AI} (@samp{a} prefix): AI commands (detect AI, clear overlays, generate
-citation, generate edit summary, review watchlist).  This column is
+@strong{AI} (@samp{a} prefix): AI commands (detect AI@comma{} clear overlays@comma{} generate
+citation@comma{} generate edit summary@comma{} review watchlist).  This column is
 shown only when @samp{pangram.el} or @samp{gptel} is installed; individual
 items are further filtered by their specific library dependency.
 @end itemize
