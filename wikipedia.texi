@@ -385,9 +385,14 @@ update fails@comma{} so that a failure can be reported somewhere other than
 @samp{*Messages*}.  Each function receives the job@comma{} the symbol
 @code{wikipedia-auto-update}@comma{} and the error as @code{condition-case} binds it.  A
 background update that finds the session expired counts as a failure@comma{}
-because updates stop until you log in again.  An update started with
-@code{wikipedia-auto-update-now} does not run the hook@comma{} and an error in a hook
-function is turned into a message.
+because updates stop until you log in again.  The work the update starts
+reports later failures the same way: a revision the diff prefetch could
+not fetch@comma{} as @code{wikipedia-auto-update-prefetch}@comma{} and a page AI scoring
+could not score@comma{} as @code{wikipedia-auto-update-scoring}.  Each of those is
+reported once for a page and reason@comma{} however many updates repeat it@comma{}
+until that page succeeds.  An update started with
+@code{wikipedia-auto-update-now} does not run the hook@comma{} nor does the work it
+starts@comma{} and an error in a hook function is turned into a message.
 
 @node Commands
 @chapter Commands

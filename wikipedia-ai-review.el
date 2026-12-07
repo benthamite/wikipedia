@@ -257,6 +257,7 @@ score is stored before the counters change, so a storage or display
 error propagates to the caller with the counters untouched and the
 group can be counted as failed instead."
   (wikipedia-ai-review--store-score title score-data old-revid revid)
+  (wikipedia--unattended-settled 'wikipedia-auto-update-scoring title)
   (cl-incf wikipedia-ai-review--processed)
   (cl-incf wikipedia-ai-review--scored))
 
@@ -267,11 +268,20 @@ group can be counted as failed instead."
   (when wikipedia-ai-review-verbose
     (message "Skipping AI score for %s: %s" title reason)))
 
+(defvar wikipedia-ai-review--unattended nil
+  "Non-nil when the auto-update timer started the current review cycle.
+Its scoring failures are then reported through `wikipedia-failure-functions'.")
+
 (defun wikipedia-ai-review--record-failed (title reason)
-  "Record TITLE as failed because REASON prevented scoring."
+  "Record TITLE as failed because REASON prevented scoring.
+In a review the auto-update timer started, report the failure."
   (cl-incf wikipedia-ai-review--processed)
   (cl-incf wikipedia-ai-review--failed)
-  (message "Scoring failed for %s: %s" title reason))
+  (message "Scoring failed for %s: %s" title reason)
+  (when wikipedia-ai-review--unattended
+    (wikipedia--report-unattended-failure
+     'wikipedia-auto-update-scoring title
+     (format "AI scoring of %s failed: %s" title reason))))
 
 ;;;; Async processing
 
@@ -440,7 +450,8 @@ Requires the `gptel' package."
             (buffer-local-value 'wikipedia-watchlist--site
                                 wikipedia-ai-review--watchlist-buffer))
       (cl-incf wikipedia-ai-review--generation)
-      (setq wikipedia--prefetch-queue nil)
+      (setq wikipedia--prefetch-queue nil
+            wikipedia-ai-review--unattended wikipedia--unattended)
       (setq wikipedia-ai-review--queue groups
             wikipedia-ai-review--scored 0
             wikipedia-ai-review--processed 0
@@ -499,7 +510,12 @@ sessions are not displayed alongside current diffs."
           (wikipedia-ai-review-watchlist)
         (error
          (message "AI review auto-score failed: %s"
-                  (error-message-string err)))))))
+                  (error-message-string err))
+         (when wikipedia--unattended
+           (wikipedia--report-unattended-failure
+            'wikipedia-auto-update-scoring "the review"
+            (format "AI review could not start: %s"
+                    (error-message-string err)))))))))
 
 (with-eval-after-load 'wikipedia-watchlist
   (define-key wikipedia-watchlist-mode-map "R"

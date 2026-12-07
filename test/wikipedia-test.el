@@ -1743,6 +1743,99 @@ sites between attempts does not redirect it."
         (should (gethash key wikipedia--prefetch-pending-callbacks))))))
 
 
+;;;; Unattended prefetch and scoring failures
+
+(defmacro wikipedia-test--with-unattended-reports (reported &rest body)
+  "Run BODY collecting `wikipedia-failure-functions' calls into REPORTED.
+Each call is pushed as (JOB . MESSAGE).  The deduplication record and
+the set of unattended fetches start empty."
+  (declare (indent 1))
+  `(let ((wikipedia--unattended-reported (make-hash-table :test 'equal))
+         (wikipedia--prefetch-unattended (make-hash-table :test 'equal))
+         (wikipedia-failure-functions
+          (list (lambda (job err)
+                  (push (cons job (error-message-string err)) ,reported))))
+         (inhibit-message t))
+     ,@body))
+
+(defun wikipedia-test--prefetch-fails (status)
+  "Prefetch revision 42 of Example unattended and fail it with STATUS."
+  (let ((wikipedia--unattended t))
+    (cl-letf (((symbol-function 'wikipedia--prefetch-drain-queue) #'ignore))
+      (wikipedia--prefetch-watchlist-diffs
+       '(((title . "Example") (revid . 42) (old_revid . 41))))))
+  (puthash (wikipedia--cache-key "en.wikipedia.org" 42) t
+           wikipedia--prefetch-in-flight)
+  (wikipedia--handle-revision-fetch-response status "en" "Example" 42 0))
+
+(ert-deftest prefetch/unattended-failure-is-reported-once-per-reason ()
+  "A failing unattended prefetch is reported once until its reason changes."
+  (wikipedia-test--with-cache
+    (let (reported)
+      (wikipedia-test--with-unattended-reports reported
+        (wikipedia-test--prefetch-fails '(:error (error http 500)))
+        (wikipedia-test--prefetch-fails '(:error (error http 500)))
+        (wikipedia-test--prefetch-fails '(:error (error http 404))))
+      (should (equal (mapcar #'car reported)
+                     '(wikipedia-auto-update-prefetch wikipedia-auto-update-prefetch)))
+      (should (string-match-p "Example.*42.*404" (car (mapcar #'cdr reported)))))))
+
+(ert-deftest prefetch/success-clears-the-reported-failure ()
+  "After an unattended prefetch succeeds, the same failure is reported again."
+  (wikipedia-test--with-cache
+    (let (reported)
+      (wikipedia-test--with-unattended-reports reported
+        (wikipedia-test--prefetch-fails '(:error (error http 500)))
+        (let ((wikipedia--unattended t))
+          (cl-letf (((symbol-function 'wikipedia--prefetch-drain-queue) #'ignore))
+            (wikipedia--prefetch-watchlist-diffs
+             '(((title . "Example") (revid . 42) (old_revid . 41))))))
+        (cl-letf (((symbol-function 'wikipedia--parse-async-revision-response)
+                   (lambda () "content")))
+          (wikipedia--handle-revision-fetch-response '() "en" "Example" 42 0))
+        (remhash (wikipedia--cache-key "en.wikipedia.org" 42) wikipedia--revision-cache)
+        (wikipedia-test--prefetch-fails '(:error (error http 500))))
+      (should (= 2 (length reported))))))
+
+(ert-deftest prefetch/attended-failure-is-not-reported ()
+  "A prefetch a command started is not reported."
+  (wikipedia-test--with-cache
+    (let (reported)
+      (wikipedia-test--with-unattended-reports reported
+        (cl-letf (((symbol-function 'wikipedia--prefetch-drain-queue) #'ignore))
+          (wikipedia--prefetch-watchlist-diffs
+           '(((title . "Example") (revid . 42) (old_revid . 41)))))
+        (wikipedia--handle-revision-fetch-response
+         '(:error (error http 500)) "en" "Example" 42 0))
+      (should-not reported))))
+
+(ert-deftest ai-review/unattended-scoring-failure-is-reported-once ()
+  "A scoring failure in an unattended review is reported once per reason."
+  (let (reported)
+    (wikipedia-test--with-unattended-reports reported
+      (let ((wikipedia-ai-review--unattended t)
+            (wikipedia-ai-review--processed 0)
+            (wikipedia-ai-review--failed 0))
+        (wikipedia-ai-review--record-failed "Example" "could not fetch diff")
+        (wikipedia-ai-review--record-failed "Example" "could not fetch diff"))
+      (let ((wikipedia-ai-review--unattended nil)
+            (wikipedia-ai-review--processed 0)
+            (wikipedia-ai-review--failed 0))
+        (wikipedia-ai-review--record-failed "Other" "could not fetch diff")))
+    (should (equal reported
+                   '((wikipedia-auto-update-scoring
+                      . "AI scoring of Example failed: could not fetch diff"))))))
+
+(ert-deftest auto-update/tick-marks-its-work-unattended ()
+  "The timer's update runs unattended; an update the user asked for does not."
+  (let ((wp--current-site "en") (mediawiki-site "en") seen)
+    (cl-letf (((symbol-function 'wikipedia-auto-update--scoring-p) #'ignore)
+              ((symbol-function 'wikipedia-auto-update--refresh)
+               (lambda () (push wikipedia--unattended seen))))
+      (wikipedia-auto-update--tick)
+      (wikipedia-auto-update-now))
+    (should (equal seen '(nil t)))))
+
 ;;;; AI review queue state
 
 (ert-deftest ai-review-active-p/true-while-request-in-flight ()

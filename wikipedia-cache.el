@@ -201,14 +201,19 @@ ATTEMPTS is the number of previous attempts for this request."
      (t
       (remhash (wikipedia--cache-key canonical revid)
                wikipedia--prefetch-in-flight)
-      (unless (plist-get status :error)
-        (condition-case err
-            (setq content (wikipedia--parse-async-revision-response))
-          (error
-           (message "wikipedia: prefetch parse error for rev %d: %s"
-                    revid (error-message-string err))))
-        (when content
-          (wikipedia--cache-put revid content canonical)))
+      (let ((failure (when-let* ((err (plist-get status :error)))
+                       (format "%S" err))))
+        (unless failure
+          (condition-case err
+              (setq content (wikipedia--parse-async-revision-response))
+            (error
+             (setq failure (error-message-string err))
+             (message "wikipedia: prefetch parse error for rev %d: %s"
+                      revid failure)))
+          (if content
+              (wikipedia--cache-put revid content canonical)
+            (setq failure (or failure "the response held no revision content"))))
+        (wikipedia--prefetch-finished canonical title revid failure))
       (wikipedia--finish-revision-fetch canonical revid content)))))
 
 (defun wikipedia--revision-fetch-retry-delay (status)
@@ -250,6 +255,50 @@ REVID identifies the fetch in the error message."
 (defvar wikipedia--prefetch-queue nil
   "Queue of (TITLE . REVID) pairs pending prefetch.")
 
+;;;; Unattended failures
+
+(defvar wikipedia-failure-functions)
+
+(defvar wikipedia--unattended nil
+  "Non-nil while running work that the auto-update timer started.
+Asynchronous work started meanwhile records this, so that its later
+failure is reported through `wikipedia-failure-functions'.")
+
+(defvar wikipedia--unattended-reported (make-hash-table :test 'equal)
+  "Unattended failures already reported, mapping (JOB . ITEM) to the reason.")
+
+(defvar wikipedia--prefetch-unattended (make-hash-table :test 'equal)
+  "Cache keys of prefetches that the auto-update timer started.")
+
+(defun wikipedia--report-unattended-failure (job item text)
+  "Run `wikipedia-failure-functions' for JOB failing on ITEM with TEXT.
+A failure is reported once for as long as ITEM keeps failing for the same
+reason: the timer retries every few minutes.  TEXT is the full message;
+ITEM names what failed, such as a page and revision."
+  (let ((key (cons job item)))
+    (unless (equal (gethash key wikipedia--unattended-reported) text)
+      (puthash key text wikipedia--unattended-reported)
+      (with-demoted-errors "wikipedia-failure-functions: %S"
+        (run-hook-with-args 'wikipedia-failure-functions job (list 'error text))))))
+
+(defun wikipedia--unattended-settled (job item)
+  "Forget the reported failure of JOB on ITEM, which has now succeeded."
+  (remhash (cons job item) wikipedia--unattended-reported))
+
+(defun wikipedia--prefetch-finished (site title revid failure)
+  "Record how the prefetch of REVID of TITLE on SITE ended.
+FAILURE is nil on success, or the reason it failed.  Only a prefetch the
+auto-update timer started is reported."
+  (let ((key (wikipedia--cache-key site revid))
+        (item (format "%s revision %d" title revid)))
+    (when (gethash key wikipedia--prefetch-unattended)
+      (remhash key wikipedia--prefetch-unattended)
+      (if failure
+          (wikipedia--report-unattended-failure
+           'wikipedia-auto-update-prefetch item
+           (format "prefetching %s failed: %s" item failure))
+        (wikipedia--unattended-settled 'wikipedia-auto-update-prefetch item)))))
+
 (defvar wikipedia--prefetch-max-concurrent 2
   "Maximum number of concurrent prefetch requests.
 Kept conservative to avoid triggering MediaWiki API rate limits.")
@@ -257,7 +306,8 @@ Kept conservative to avoid triggering MediaWiki API rate limits.")
 (defun wikipedia--prefetch-watchlist-diffs (entries)
   "Prefetch revision content for all watchlist ENTRIES asynchronously.
 This fetches in the background without blocking Emacs, throttled to
-`wikipedia--prefetch-max-concurrent' concurrent requests."
+`wikipedia--prefetch-max-concurrent' concurrent requests.  When
+`wikipedia--unattended' is non-nil, a failed fetch is reported."
   (setq wikipedia--prefetch-queue nil)
   (let ((site (wp--canonical-site)))
     (dolist (entry entries)
@@ -265,10 +315,12 @@ This fetches in the background without blocking Emacs, throttled to
             (revid (alist-get 'revid entry))
             (old-revid (alist-get 'old_revid entry)))
         (when (and title revid old-revid)
-          (unless (wikipedia--cached-or-in-flight-p site old-revid)
-            (push (cons title old-revid) wikipedia--prefetch-queue))
-          (unless (wikipedia--cached-or-in-flight-p site revid)
-            (push (cons title revid) wikipedia--prefetch-queue))))))
+          (dolist (id (list old-revid revid))
+            (unless (wikipedia--cached-or-in-flight-p site id)
+              (when wikipedia--unattended
+                (puthash (wikipedia--cache-key site id) t
+                         wikipedia--prefetch-unattended))
+              (push (cons title id) wikipedia--prefetch-queue)))))))
   (setq wikipedia--prefetch-queue (nreverse wikipedia--prefetch-queue))
   (wikipedia--prefetch-drain-queue))
 

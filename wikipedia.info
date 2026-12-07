@@ -365,9 +365,14 @@ update fails, so that a failure can be reported somewhere other than
 ‘*Messages*’.  Each function receives the job, the symbol
 ‘wikipedia-auto-update’, and the error as ‘condition-case’ binds it.  A
 background update that finds the session expired counts as a failure,
-because updates stop until you log in again.  An update started with
-‘wikipedia-auto-update-now’ does not run the hook, and an error in a
-hook function is turned into a message.
+because updates stop until you log in again.  The work the update starts
+reports later failures the same way: a revision the diff prefetch could
+not fetch, as ‘wikipedia-auto-update-prefetch’, and a page AI scoring
+could not score, as ‘wikipedia-auto-update-scoring’.  Each of those is
+reported once for a page and reason, however many updates repeat it,
+until that page succeeds.  An update started with
+‘wikipedia-auto-update-now’ does not run the hook, nor does the work it
+starts, and an error in a hook function is turned into a message.
 
 
 File: wikipedia.info,  Node: Commands,  Next: Indices,  Prev: User options,  Up: Top
@@ -1298,43 +1303,43 @@ Node: Synchronization8349
 Node: AI configuration9117
 Node: Title completion (1)12166
 Node: Background updates12777
-Node: Commands13627
-Node: Session management14012
-Node: Page editing14956
-Node: Preview17248
-Node: Draft management18223
-Node: Watchlist19733
-Node: Navigation20590
-Node: Actions21261
-Node: Unread tracking22032
-Node: Managing watched pages22645
-Node: Full keybinding reference23094
-Node: Revision history24937
-Node: Viewing and comparing revisions25481
-Node: Full keybinding reference (1)26506
-Node: User inspection28043
-Node: Contribution actions28711
-Node: User page and profile commands29545
-Node: Sending thanks30329
-Node: Full keybinding reference (2)30773
-Node: XTools statistics32307
-Node: User statistics32884
-Node: Page statistics33691
-Node: Synchronization and local mirror34295
-Node: Synchronizing pages34806
-Node: Browsing the local mirror36402
-Node: Local revision history37809
-Node: Database management39010
-Node: Diff follow mode39525
-Node: AI commands40898
-Node: Citation generation41254
-Node: Edit summary generation41893
-Node: Watchlist review42872
-Node: Title completion44331
-Node: Transient menu47186
-Node: Indices48529
-Node: Function index48665
-Node: Variable index55644
+Node: Commands14000
+Node: Session management14385
+Node: Page editing15329
+Node: Preview17621
+Node: Draft management18596
+Node: Watchlist20106
+Node: Navigation20963
+Node: Actions21634
+Node: Unread tracking22405
+Node: Managing watched pages23018
+Node: Full keybinding reference23467
+Node: Revision history25310
+Node: Viewing and comparing revisions25854
+Node: Full keybinding reference (1)26879
+Node: User inspection28416
+Node: Contribution actions29084
+Node: User page and profile commands29918
+Node: Sending thanks30702
+Node: Full keybinding reference (2)31146
+Node: XTools statistics32680
+Node: User statistics33257
+Node: Page statistics34064
+Node: Synchronization and local mirror34668
+Node: Synchronizing pages35179
+Node: Browsing the local mirror36775
+Node: Local revision history38182
+Node: Database management39383
+Node: Diff follow mode39898
+Node: AI commands41271
+Node: Citation generation41627
+Node: Edit summary generation42266
+Node: Watchlist review43245
+Node: Title completion44704
+Node: Transient menu47559
+Node: Indices48902
+Node: Function index49038
+Node: Variable index56017
 
 End Tag Table
 

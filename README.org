@@ -277,9 +277,14 @@ update fails, so that a failure can be reported somewhere other than
 =*Messages*=.  Each function receives the job, the symbol
 ~wikipedia-auto-update~, and the error as ~condition-case~ binds it.  A
 background update that finds the session expired counts as a failure,
-because updates stop until you log in again.  An update started with
-~wikipedia-auto-update-now~ does not run the hook, and an error in a hook
-function is turned into a message.
+because updates stop until you log in again.  The work the update starts
+reports later failures the same way: a revision the diff prefetch could
+not fetch, as ~wikipedia-auto-update-prefetch~, and a page AI scoring
+could not score, as ~wikipedia-auto-update-scoring~.  Each of those is
+reported once for a page and reason, however many updates repeat it,
+until that page succeeds.  An update started with
+~wikipedia-auto-update-now~ does not run the hook, nor does the work it
+starts, and an error in a hook function is turned into a message.
 
 * Commands
 :PROPERTIES:
