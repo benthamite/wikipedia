@@ -40,6 +40,18 @@ The message reports the number of watchlist entries found."
   :type 'boolean
   :group 'wikipedia)
 
+(defcustom wikipedia-failure-functions nil
+  "Functions called when an unattended update fails.
+Each is called with two arguments: JOB, a symbol naming the job
+\(`wikipedia-auto-update'), and ERR, the error as `condition-case'
+binds it.  A background update that finds the session expired also
+counts as a failure, since updates stop until you log in again.
+Use this to report failures that would otherwise only reach
+*Messages*.  An error in one of these functions is demoted to a
+message."
+  :type 'hook
+  :group 'wikipedia)
+
 ;;;; Internal state
 
 (defvar wikipedia-auto-update--timer nil
@@ -60,15 +72,25 @@ The message reports the number of watchlist entries found."
 
 (defun wikipedia-auto-update--tick ()
   "Timer callback: refresh the watchlist in the background.
-Skips the update if not logged in or if AI scoring is in progress."
+Skips the update if not logged in or if AI scoring is in progress.
+A failure, including an expired session, runs
+`wikipedia-failure-functions'."
   (when (and (wp--active-site)
              (not (wikipedia-auto-update--scoring-p)))
     (let ((wp--allow-login nil))
       (condition-case err
           (wikipedia-auto-update--refresh)
-        (wp-login-required nil)
+        (wp-login-required
+         (wikipedia-auto-update--failed err))
         (error
-         (message "wikipedia-auto-update: %s" (error-message-string err)))))))
+         (message "wikipedia-auto-update: %s" (error-message-string err))
+         (wikipedia-auto-update--failed err))))))
+
+(defun wikipedia-auto-update--failed (err)
+  "Run `wikipedia-failure-functions' for the update that failed with ERR."
+  (with-demoted-errors "wikipedia-failure-functions: %S"
+    (run-hook-with-args 'wikipedia-failure-functions
+                        'wikipedia-auto-update err)))
 
 (defun wikipedia-auto-update--refresh ()
   "Refresh the watchlist buffer, creating it if needed.
@@ -152,9 +174,11 @@ timer."
 ;;;###autoload
 (defun wikipedia-auto-update-now ()
   "Trigger an immediate background watchlist update.
-This is the same operation the timer performs, but run on demand."
+This is the same operation the timer performs, but run on demand, so
+its failure does not run `wikipedia-failure-functions'."
   (interactive)
-  (wikipedia-auto-update--tick))
+  (let ((wikipedia-failure-functions nil))
+    (wikipedia-auto-update--tick)))
 
 (provide 'wikipedia-auto)
 

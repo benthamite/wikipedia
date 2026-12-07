@@ -155,6 +155,65 @@
       (should-error (wp--ensure-logged-in))
       (wikipedia-auto-update--tick))))
 
+;;;; Failure hook
+
+(ert-deftest auto-update/failure-runs-failure-functions ()
+  "A failed background update runs `wikipedia-failure-functions' once."
+  (let ((wp--current-site "en") (mediawiki-site "en") reported)
+    (cl-letf (((symbol-function 'wikipedia-auto-update--scoring-p) #'ignore)
+              ((symbol-function 'wikipedia-auto-update--refresh)
+               (lambda () (error "Network unavailable"))))
+      (let ((wikipedia-failure-functions
+             (list (lambda (job err)
+                     (push (cons job (error-message-string err)) reported))))
+            (inhibit-message t))
+        (wikipedia-auto-update--tick)))
+    (should (equal reported '((wikipedia-auto-update . "Network unavailable"))))))
+
+(ert-deftest auto-update/expired-login-runs-failure-functions ()
+  "A background update that finds the session expired is reported."
+  (let ((wp--current-site "en") (mediawiki-site "en") reported)
+    (cl-letf (((symbol-function 'wikipedia-auto-update--scoring-p) #'ignore)
+              ((symbol-function 'wikipedia-auto-update--refresh)
+               (lambda () (signal 'wp-login-required '("en")))))
+      (let ((wikipedia-failure-functions
+             (list (lambda (job _err) (push job reported))))
+            (inhibit-message t))
+        (wikipedia-auto-update--tick)))
+    (should (equal reported '(wikipedia-auto-update)))))
+
+(ert-deftest auto-update/broken-failure-function-is-demoted ()
+  "A failure function that signals does not break the background update."
+  (let ((wp--current-site "en") (mediawiki-site "en"))
+    (cl-letf (((symbol-function 'wikipedia-auto-update--scoring-p) #'ignore)
+              ((symbol-function 'wikipedia-auto-update--refresh)
+               (lambda () (error "Network unavailable"))))
+      (let ((wikipedia-failure-functions (list (lambda (&rest _) (error "Hook broke"))))
+            (inhibit-message t))
+        (should-not (wikipedia-auto-update--tick))))))
+
+(ert-deftest auto-update/update-now-runs-no-failure-function ()
+  "An update the user asked for is not reported as an unattended failure."
+  (let ((wp--current-site "en") (mediawiki-site "en") reported)
+    (cl-letf (((symbol-function 'wikipedia-auto-update--scoring-p) #'ignore)
+              ((symbol-function 'wikipedia-auto-update--refresh)
+               (lambda () (error "Network unavailable"))))
+      (let ((wikipedia-failure-functions
+             (list (lambda (&rest args) (push args reported))))
+            (inhibit-message t))
+        (wikipedia-auto-update-now)))
+    (should-not reported)))
+
+(ert-deftest auto-update/success-runs-no-failure-function ()
+  "A successful background update runs no failure function."
+  (let ((wp--current-site "en") (mediawiki-site "en") reported)
+    (cl-letf (((symbol-function 'wikipedia-auto-update--scoring-p) #'ignore)
+              ((symbol-function 'wikipedia-auto-update--refresh) #'ignore))
+      (let ((wikipedia-failure-functions
+             (list (lambda (&rest args) (push args reported)))))
+        (wikipedia-auto-update--tick)))
+    (should-not reported)))
+
 ;;;; Test helpers
 
 (defmacro wikipedia-test--with-site (&rest body)

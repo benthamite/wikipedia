@@ -46,6 +46,7 @@ User options
 * Synchronization::
 * AI configuration::
 * Title completion: Title completion (1). 
+* Background updates::
 
 Commands
 
@@ -194,6 +195,7 @@ The development repository is on @uref{https://github.com/benthamite/wikipedia, 
 * Synchronization::
 * AI configuration::
 * Title completion: Title completion (1). 
+* Background updates::
 @end menu
 
 @node Diff display
@@ -367,6 +369,25 @@ search and title search) made for a completion request@comma{} so up to twice
 this many candidates may be offered.  The default value is @code{15}.  Increase this if you find that the
 desired page frequently does not appear among the suggestions; decrease
 it if API latency is a concern on slow connections.
+
+@node Background updates
+@section Background updates
+
+@findex wikipedia-auto-update-mode
+@vindex wikipedia-auto-update-interval
+The global minor mode @code{wikipedia-auto-update-mode} refreshes the watchlist
+in the background every @code{wikipedia-auto-update-interval} seconds (default
+900).
+
+@vindex wikipedia-failure-functions
+The hook @code{wikipedia-failure-functions} is run when such a background
+update fails@comma{} so that a failure can be reported somewhere other than
+@samp{*Messages*}.  Each function receives the job@comma{} the symbol
+@code{wikipedia-auto-update}@comma{} and the error as @code{condition-case} binds it.  A
+background update that finds the session expired counts as a failure@comma{}
+because updates stop until you log in again.  An update started with
+@code{wikipedia-auto-update-now} does not run the hook@comma{} and an error in a hook
+function is turned into a message.
 
 @node Commands
 @chapter Commands

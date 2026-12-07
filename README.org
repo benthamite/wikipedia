@@ -260,6 +260,27 @@ this many candidates may be offered.  The default value is ~15~.  Increase this 
 desired page frequently does not appear among the suggestions; decrease
 it if API latency is a concern on slow connections.
 
+** Background updates
+:PROPERTIES:
+:CUSTOM_ID: h:background-update-options
+:END:
+
+#+findex: wikipedia-auto-update-mode
+#+vindex: wikipedia-auto-update-interval
+The global minor mode ~wikipedia-auto-update-mode~ refreshes the watchlist
+in the background every ~wikipedia-auto-update-interval~ seconds (default
+900).
+
+#+vindex: wikipedia-failure-functions
+The hook ~wikipedia-failure-functions~ is run when such a background
+update fails, so that a failure can be reported somewhere other than
+=*Messages*=.  Each function receives the job, the symbol
+~wikipedia-auto-update~, and the error as ~condition-case~ binds it.  A
+background update that finds the session expired counts as a failure,
+because updates stop until you log in again.  An update started with
+~wikipedia-auto-update-now~ does not run the hook, and an error in a hook
+function is turned into a message.
+
 * Commands
 :PROPERTIES:
 :CUSTOM_ID: h:commands

@@ -33,6 +33,7 @@ User options
 * Synchronization::
 * AI configuration::
 * Title completion: Title completion (1).
+* Background updates::
 
 Commands
 
@@ -112,49 +113,55 @@ return a shape this package can no longer read, so upgrade
 AI-powered features (citation generation, edit summary generation, and
 watchlist review scoring), and ‘pangram.el’ provides AI-generated text
 detection.  When available, corresponding groups appear in the transient
-menu (*note Transient menu::).  Before using any commands, you must
-configure at least one wiki site via ‘mediawiki-site-alist’ and
-establish a session with ‘wikipedia-login’ (*note Session management::).
+menu (*note Transient menu: Transient menu.).  Before using any
+commands, you must configure at least one wiki site via
+‘mediawiki-site-alist’ and establish a session with ‘wikipedia-login’
+(*note Session management: Session management.).
 
    The package is organized around several core workflows:
 
    • *Page editing*: open pages for editing in ‘mediawiki-mode’ buffers,
      preview rendered HTML, and publish changes back to the wiki (*note
-     Page editing::).
+     Page editing: Page editing.).
 
    • *Draft management*: save work-in-progress edits as local files that
-     persist across sessions (*note Draft management::).
+     persist across sessions (*note Draft management: Draft
+     management.).
 
    • *Watchlist*: browse your watchlist with a grouped, expandable
      interface that shows recent changes organized by page, with unread
-     tracking and background prefetching of diffs (*note Watchlist::).
+     tracking and background prefetching of diffs (*note Watchlist:
+     Watchlist.).
 
    • *Revision history*: inspect the full revision history of any page,
      view diffs between arbitrary revisions, and navigate between
-     historical snapshots (*note Revision history::).
+     historical snapshots (*note Revision history: Revision history.).
 
    • *User inspection*: view user contributions, visit user pages, send
      thanks, and look up detailed editing statistics via XTools (*note
-     User inspection::, *note XTools statistics::).
+     User inspection: User inspection., *note XTools statistics: XTools
+     statistics.).
 
    • *Local mirror*: synchronize watched pages to a local SQLite
      database for offline browsing and faster access (*note
-     Synchronization and local mirror::).
+     Synchronization and local mirror: Synchronization and local
+     mirror.).
 
    • *Diff follow mode*: automatically display diffs as you navigate
      entries in the watchlist, history, or contributions buffers (*note
-     Diff follow mode::).
+     Diff follow mode: Diff follow mode.).
 
    • *AI-powered editing* (requires ‘gptel’): generate Wikipedia
      citation templates, produce edit summaries from diffs, and score
-     watchlist changes by review priority (*note AI commands::).
+     watchlist changes by review priority (*note AI commands: AI
+     commands.).
 
    • *Title completion*: get title suggestions from the MediaWiki API as
      you type, both in minibuffer page-title prompts and inside
-     ‘[[...]]’ links (*note Title completion::).
+     ‘[[...]]’ links (*note Title completion: Title completion.).
 
    All commands are accessible through a unified transient menu (*note
-Transient menu::).
+Transient menu: Transient menu.).
 
    The development repository is on GitHub
 (https://github.com/benthamite/wikipedia).
@@ -174,6 +181,7 @@ File: wikipedia.info,  Node: User options,  Next: Commands,  Prev: Overview,  Up
 * Synchronization::
 * AI configuration::
 * Title completion: Title completion (1).
+* Background updates::
 
 
 File: wikipedia.info,  Node: Diff display,  Next: Draft storage,  Up: User options
@@ -186,7 +194,8 @@ displayed throughout the package.  It accepts two values:
 
    • ‘unified’ (the default): show diffs in a single buffer using
      Emacs's built-in ‘diff-mode’.  This is compact and integrates well
-     with the diff follow mode (*note Diff follow mode::).
+     with the diff follow mode (*note Diff follow mode: Diff follow
+     mode.).
 
    • ‘ediff’: use ‘ediff-buffers’ for side-by-side comparison.  This
      gives a richer interactive experience but opens multiple windows
@@ -292,10 +301,11 @@ commands.  When ‘nil’, it defaults to ‘gptel-model’.
              (review . claude-sonnet-4-5-20250514)
              (t . gemini-2.0-flash-lite)))
 
-   Valid command keys are ‘cite’ (*note Citation generation::),
-‘summarize’ (*note Edit summary generation::), and ‘review’ (*note
-Watchlist review::).  Commands not listed in the alist fall back to the
-‘t’ entry, then to ‘gptel-model’.
+   Valid command keys are ‘cite’ (*note Citation generation: Citation
+generation.), ‘summarize’ (*note Edit summary generation: Edit summary
+generation.), and ‘review’ (*note Watchlist review: Watchlist review.).
+Commands not listed in the alist fall back to the ‘t’ entry, then to
+‘gptel-model’.
 
    The user options ‘wikipedia-ai-review-backend’ and
 ‘wikipedia-ai-review-model’ provide per-command overrides specifically
@@ -327,7 +337,7 @@ without signaling an error while a review is already running.
 per-entry progress messages are shown during scoring.
 
 
-File: wikipedia.info,  Node: Title completion (1),  Prev: AI configuration,  Up: User options
+File: wikipedia.info,  Node: Title completion (1),  Next: Background updates,  Prev: AI configuration,  Up: User options
 
 2.7 Title completion
 ====================
@@ -339,6 +349,25 @@ this many candidates may be offered.  The default value is ‘15’.
 Increase this if you find that the desired page frequently does not
 appear among the suggestions; decrease it if API latency is a concern on
 slow connections.
+
+
+File: wikipedia.info,  Node: Background updates,  Prev: Title completion (1),  Up: User options
+
+2.8 Background updates
+======================
+
+The global minor mode ‘wikipedia-auto-update-mode’ refreshes the
+watchlist in the background every ‘wikipedia-auto-update-interval’
+seconds (default 900).
+
+   The hook ‘wikipedia-failure-functions’ is run when such a background
+update fails, so that a failure can be reported somewhere other than
+‘*Messages*’.  Each function receives the job, the symbol
+‘wikipedia-auto-update’, and the error as ‘condition-case’ binds it.  A
+background update that finds the session expired counts as a failure,
+because updates stop until you log in again.  An update started with
+‘wikipedia-auto-update-now’ does not run the hook, and an error in a
+hook function is turned into a message.
 
 
 File: wikipedia.info,  Node: Commands,  Next: Indices,  Prev: User options,  Up: Top
@@ -412,12 +441,13 @@ article title from the EWW URL and calls ‘wikipedia-open’, positioning
 point at the corresponding location in the wikitext source.  This is
 useful when browsing Wikipedia in EWW and wanting to quickly fix
 something in the source.  The command is also available from the
-transient menu (*note Transient menu::) under ‘e’.
+transient menu (*note Transient menu: Transient menu.) under ‘e’.
 
    The minor mode ‘wikipedia-edit-mode’ provides additional keybindings
 and completion when editing a wiki page.  It displays ‘WP’ in the mode
 line lighter, registers ‘wikipedia-completion-at-point’ for wiki link
-completion (*note Title completion::), and adds the following bindings:
+completion (*note Title completion: Title completion.), and adds the
+following bindings:
 
 Key         Command                    Description
 ------------------------------------------------------------------
@@ -456,7 +486,7 @@ File: wikipedia.info,  Node: Draft management,  Next: Watchlist,  Prev: Preview,
 
 Drafts allow you to save work-in-progress edits locally before
 publishing them to the wiki.  Each draft is a ‘.wiki’ file stored in
-‘wikipedia-draft-directory’ (*note Draft storage::).
+‘wikipedia-draft-directory’ (*note Draft storage: Draft storage.).
 
    The command ‘wikipedia-draft-save’ saves the current buffer's content
 as a local draft for the active site.  It requires the buffer to have a
@@ -532,11 +562,12 @@ The command ‘wikipedia-watchlist-open-page’ (‘RET’, ‘o’) opens the p
 at point for editing, marking it as read.  The command
 ‘wikipedia-watchlist-show-diff’ (‘d’, ‘v’) displays the diff for the
 change at point, using the method specified by ‘wikipedia-diff-function’
-(*note Diff display::).  Missing revisions are fetched asynchronously,
-so the watchlist remains responsive while the diff loads.  The command
-‘wikipedia-watchlist-show-history’ (‘h’) opens the full revision history
-for the page.  The command ‘wikipedia-watchlist-browse’ (‘b’) opens the
-page in an external browser.
+(*note Diff display: Diff display.).  Missing revisions are fetched
+asynchronously, so the watchlist remains responsive while the diff
+loads.  The command ‘wikipedia-watchlist-show-history’ (‘h’) opens the
+full revision history for the page.  The command
+‘wikipedia-watchlist-browse’ (‘b’) opens the page in an external
+browser.
 
 
 File: wikipedia.info,  Node: Unread tracking,  Next: Managing watched pages,  Prev: Actions,  Up: Watchlist
@@ -711,7 +742,8 @@ any of the list buffers (watchlist, history, contributions), opening
 their contributions.
 
    The command ‘wikipedia-user-stats’ is a convenience wrapper that
-calls ‘wikipedia-xtools-user-stats’ (*note XTools statistics::).
+calls ‘wikipedia-xtools-user-stats’ (*note XTools statistics: XTools
+statistics.).
 
 
 File: wikipedia.info,  Node: Sending thanks,  Next: Full keybinding reference (2),  Prev: User page and profile commands,  Up: User inspection
@@ -933,11 +965,12 @@ fetches respect Wikimedia rate-limit responses by retrying after the
 requested delay.
 
    Diff follow mode requires ‘wikipedia-diff-function’ to be set to
-‘unified’ (*note Diff display::).  Attempting to enable it when ‘ediff’
-is selected produces a warning and the mode remains disabled.
+‘unified’ (*note Diff display: Diff display.).  Attempting to enable it
+when ‘ediff’ is selected produces a warning and the mode remains
+disabled.
 
    In watchlist mode, viewing a diff via follow mode also marks the
-entry as read (*note Unread tracking::).
+entry as read (*note Unread tracking: Unread tracking.).
 
 
 File: wikipedia.info,  Node: AI commands,  Next: Title completion,  Prev: Diff follow mode,  Up: Commands
@@ -1057,8 +1090,8 @@ the completion UI you normally use (the default minibuffer, ‘vertico’,
 ‘iPhone’.  A match is not required: any title can still be entered
 verbatim, and the title at point remains the default.
 
-   When ‘wikipedia-edit-mode’ is active (*note Page editing::), typing
-inside a ‘[[...]]’ wiki link triggers completion via
+   When ‘wikipedia-edit-mode’ is active (*note Page editing: Page
+editing.), typing inside a ‘[[...]]’ wiki link triggers completion via
 ‘wikipedia-completion-at-point’.  The function fetches page titles
 matching the link target typed so far, as described above, and presents
 the results through the standard Emacs completion UI
@@ -1129,6 +1162,7 @@ File: wikipedia.info,  Node: Function index,  Next: Variable index,  Up: Indices
 * wikipedia-ai-review-watchlist:         Watchlist review.     (line  6)
 * wikipedia-ai-summarize:                Edit summary generation.
                                                                (line  6)
+* wikipedia-auto-update-mode:            Background updates.   (line  6)
 * wikipedia-browse:                      Page editing.         (line  6)
 * wikipedia-completion-at-point:         Title completion.     (line 33)
 * wikipedia-db-close:                    Database management.  (line  6)
@@ -1230,20 +1264,22 @@ File: wikipedia.info,  Node: Variable index,  Prev: Function index,  Up: Indices
 * Menu:
 
 * wikipedia-ai-backend:                  AI configuration.     (line 10)
-* wikipedia-ai-citation-system-prompt:   AI configuration.     (line 38)
+* wikipedia-ai-citation-system-prompt:   AI configuration.     (line 39)
 * wikipedia-ai-model:                    AI configuration.     (line 10)
-* wikipedia-ai-review-auto:              AI configuration.     (line 53)
-* wikipedia-ai-review-backend:           AI configuration.     (line 33)
-* wikipedia-ai-review-model:             AI configuration.     (line 33)
-* wikipedia-ai-review-prompt:            AI configuration.     (line 38)
-* wikipedia-ai-review-system-prompt:     AI configuration.     (line 38)
-* wikipedia-ai-review-verbose:           AI configuration.     (line 59)
-* wikipedia-ai-summarize-auto:           AI configuration.     (line 48)
-* wikipedia-ai-summarize-system-prompt:  AI configuration.     (line 38)
+* wikipedia-ai-review-auto:              AI configuration.     (line 54)
+* wikipedia-ai-review-backend:           AI configuration.     (line 34)
+* wikipedia-ai-review-model:             AI configuration.     (line 34)
+* wikipedia-ai-review-prompt:            AI configuration.     (line 39)
+* wikipedia-ai-review-system-prompt:     AI configuration.     (line 39)
+* wikipedia-ai-review-verbose:           AI configuration.     (line 60)
+* wikipedia-ai-summarize-auto:           AI configuration.     (line 49)
+* wikipedia-ai-summarize-system-prompt:  AI configuration.     (line 39)
+* wikipedia-auto-update-interval:        Background updates.   (line  6)
 * wikipedia-completion-limit:            Title completion (1). (line  6)
 * wikipedia-db-file:                     Local database.       (line  6)
 * wikipedia-diff-function:               Diff display.         (line  6)
 * wikipedia-draft-directory:             Draft storage.        (line  6)
+* wikipedia-failure-functions:           Background updates.   (line 10)
 * wikipedia-sync-fetch-content:          Synchronization.      (line  6)
 * wikipedia-sync-revision-limit:         Synchronization.      (line  6)
 * wikipedia-xtools-base-url:             XTools integration.   (line  6)
@@ -1252,52 +1288,53 @@ File: wikipedia.info,  Node: Variable index,  Prev: Function index,  Up: Indices
 
 Tag Table:
 Node: Top222
-Node: Overview1772
-Node: User options4816
-Node: Diff display5106
-Node: Draft storage5855
-Node: XTools integration6868
-Node: Local database7569
-Node: Synchronization8037
-Node: AI configuration8805
-Node: Title completion (1)11794
-Node: Commands12378
-Node: Session management12763
-Node: Page editing13707
-Node: Preview15967
-Node: Draft management16942
-Node: Watchlist18438
-Node: Navigation19295
-Node: Actions19966
-Node: Unread tracking20724
-Node: Managing watched pages21337
-Node: Full keybinding reference21786
-Node: Revision history23629
-Node: Viewing and comparing revisions24173
-Node: Full keybinding reference (1)25198
-Node: User inspection26735
-Node: Contribution actions27403
-Node: User page and profile commands28237
-Node: Sending thanks29003
-Node: Full keybinding reference (2)29447
-Node: XTools statistics30981
-Node: User statistics31558
-Node: Page statistics32365
-Node: Synchronization and local mirror32969
-Node: Synchronizing pages33480
-Node: Browsing the local mirror35076
-Node: Local revision history36483
-Node: Database management37684
-Node: Diff follow mode38199
-Node: AI commands39543
-Node: Citation generation39899
-Node: Edit summary generation40538
-Node: Watchlist review41517
-Node: Title completion42976
-Node: Transient menu45818
-Node: Indices47161
-Node: Function index47297
-Node: Variable index54203
+Node: Overview1795
+Node: User options5083
+Node: Diff display5396
+Node: Draft storage6167
+Node: XTools integration7180
+Node: Local database7881
+Node: Synchronization8349
+Node: AI configuration9117
+Node: Title completion (1)12166
+Node: Background updates12777
+Node: Commands13627
+Node: Session management14012
+Node: Page editing14956
+Node: Preview17248
+Node: Draft management18223
+Node: Watchlist19733
+Node: Navigation20590
+Node: Actions21261
+Node: Unread tracking22032
+Node: Managing watched pages22645
+Node: Full keybinding reference23094
+Node: Revision history24937
+Node: Viewing and comparing revisions25481
+Node: Full keybinding reference (1)26506
+Node: User inspection28043
+Node: Contribution actions28711
+Node: User page and profile commands29545
+Node: Sending thanks30329
+Node: Full keybinding reference (2)30773
+Node: XTools statistics32307
+Node: User statistics32884
+Node: Page statistics33691
+Node: Synchronization and local mirror34295
+Node: Synchronizing pages34806
+Node: Browsing the local mirror36402
+Node: Local revision history37809
+Node: Database management39010
+Node: Diff follow mode39525
+Node: AI commands40898
+Node: Citation generation41254
+Node: Edit summary generation41893
+Node: Watchlist review42872
+Node: Title completion44331
+Node: Transient menu47186
+Node: Indices48529
+Node: Function index48665
+Node: Variable index55644
 
 End Tag Table
 
